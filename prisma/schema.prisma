@@ -1,0 +1,67 @@
+datasource db {
+  provider = "postgresql"
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model User {
+  id            String      @id @default(cuid())
+  name          String?
+  email         String      @unique
+  emailVerified DateTime?
+  image         String?
+  workspaces    Workspace[] @relation("UserWorkspaces")
+  documents     Document[]  @relation("UserDocuments")
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+}
+
+model Workspace {
+  id          String     @id @default(cuid())
+  name        String
+  icon        String?
+  ownerId     String
+  owner       User       @relation("UserWorkspaces", fields: [ownerId], references: [id], onDelete: Cascade)
+  documents   Document[]
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+}
+
+model Document {
+  id          String     @id @default(cuid())
+  title       String     @default("Sin título")
+  icon        String?
+  coverImage  String?
+  isPublished Boolean    @default(false)
+  isArchived  Boolean    @default(false)
+  
+  workspaceId String
+  workspace   Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  
+  authorId    String
+  author      User       @relation("UserDocuments", fields: [authorId], references: [id], onDelete: Cascade)
+
+  parentDocumentId String?
+  parentDocument   Document?  @relation("ParentChild", fields: [parentDocumentId], references: [id], onDelete: Cascade)
+  childDocuments   Document[] @relation("ParentChild")
+
+  blocks      Block[]
+  
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+}
+
+model Block {
+  id          String   @id @default(cuid())
+  type        String   
+  content     Json?    
+  position    Int      
+  
+  documentId  String
+  document    Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
