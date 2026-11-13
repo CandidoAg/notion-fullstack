@@ -7,15 +7,16 @@ generator client {
 }
 
 model User {
-  id            String      @id @default(cuid())
-  name          String?
-  email         String      @unique
-  emailVerified DateTime?
-  image         String?
-  workspaces    Workspace[] @relation("UserWorkspaces")
-  documents     Document[]  @relation("UserDocuments")
-  createdAt     DateTime    @default(now())
-  updatedAt     DateTime    @updatedAt
+  id             String      @id @default(cuid())
+  name           String?
+  email          String      @unique
+  emailVerified  DateTime?
+  image          String?
+  password       String?
+  workspaces     Workspace[] @relation("UserWorkspaces")
+  documents      Document[]  @relation("UserDocuments")
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
 }
 
 model Workspace {
@@ -27,41 +28,51 @@ model Workspace {
   documents   Document[]
   createdAt   DateTime   @default(now())
   updatedAt   DateTime   @updatedAt
+
+  @@index([ownerId])
 }
 
 model Document {
-  id          String     @id @default(cuid())
-  title       String     @default("Sin título")
-  icon        String?
-  coverImage  String?
-  isPublished Boolean    @default(false)
-  isArchived  Boolean    @default(false)
+  id               String     @id @default(cuid())
+  title            String     @default("Sin título")
+  icon             String?
+  coverImage       String?
+  isPublished      Boolean    @default(false)
+  isArchived       Boolean    @default(false)
   
-  workspaceId String
-  workspace   Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspaceId      String
+  workspace        Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   
-  authorId    String
-  author      User       @relation("UserDocuments", fields: [authorId], references: [id], onDelete: Cascade)
+  authorId         String
+  author           User       @relation("UserDocuments", fields: [authorId], references: [id], onDelete: Cascade)
 
   parentDocumentId String?
   parentDocument   Document?  @relation("ParentChild", fields: [parentDocumentId], references: [id], onDelete: Cascade)
   childDocuments   Document[] @relation("ParentChild")
 
-  blocks      Block[]
+  // Relación con los bloques individuales de BlockNote
+  blocks           Block[]
   
-  createdAt   DateTime   @default(now())
-  updatedAt   DateTime   @updatedAt
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  @@index([workspaceId])
+  @@index([parentDocumentId])
+  @@index([authorId])
 }
 
 model Block {
-  id          String   @id @default(cuid())
-  type        String   
-  content     Json?    
-  position    Int      
+  id         String   @id // Usará directamente el ID que genera BlockNote
+  documentId String
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
   
-  documentId  String
-  document    Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
-  
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  type       String   // paragraph, heading, bulletListItem, etc.
+  props      Json     @default("{}")
+  content    Json     @default("[]")
+  children   Json     @default("[]")
+
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([documentId])
 }

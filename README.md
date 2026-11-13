@@ -23,7 +23,7 @@ Este proyecto resuelve la necesidad de una plataforma altamente interactiva esti
 - **Framework:** Next.js 16 (App Router, Server Actions, RSC)
 - **Lenguaje:** TypeScript
 - **Estilos:** Tailwind CSS v4 + Shadcn UI
-- **Editor Rich-Text:** Tiptap / BlockNote (basado en ProseMirror)
+- **Editor Rich-Text:** BlockNote (basado en ProseMirror)
 - **ORM & DB:** Prisma v7 + PostgreSQL 16 (Docker local / Neon.tech en producción)
 - **Autenticación:** Auth.js (NextAuth.js v5)
 - **Infraestructura & DevOps:** Docker, Docker Compose, pnpm, GitHub Actions
@@ -38,7 +38,7 @@ El proyecto adopta un enfoque de **Monolito Modular Moderno**:
 +-----------------------------------------------------------------------------------+
 |                                 CLIENTE (BROWSER)                                 |
 |  +-----------------------------------------------------------------------------+  |
-|  | Shadcn UI + Tailwind CSS | Editor Tiptap/BlockNote | NextAuth Client Context  |  |
+|  | Shadcn UI + Tailwind CSS | Editor BlockNote     | NextAuth Client Context|  |
 |  +-----------------------------------------------------------------------------+  |
 +----------------------------------------+------------------------------------------+
                                          | HTTP / Server Actions / REST
@@ -66,7 +66,7 @@ El proyecto adopta un enfoque de **Monolito Modular Moderno**:
 
 ## 🗄️ Esquema de la Base de Datos
 
-El modelo conceptual incluye 4 entidad principales relacionales:
+El modelo conceptual incluye 4 entidades principales relacionales:
 
 - **User:** Perfiles de usuario y credenciales de autenticación.
 - **Workspace:** Entornos de trabajo independientes vinculados a un propietario.
@@ -89,16 +89,27 @@ cd notion-fullstack
 pnpm install
 ```
 
-### 3. Variable de Entorno
-Crea un archivo `.env` en la raíz del proyecto:
+### 3. Configurar variables de entorno
+Crea un archivo `.env` en la raíz del proyecto basándote en el siguiente esquema:
 
 ```env
-DATABASE_URL="postgresql://postgres:postgres@localhost:5432/notion_db?schema=public"
+# Base de datos (PostgreSQL / Prisma)
+DATABASE_URL="<URL_DATABASE>"
+
+# Autenticación (Auth.js / NextAuth)
+# Genera esta clave ejecutando: npx auth secret
+AUTH_SECRET=<AUTH_SECRET>
+
+# Proveedores de OAuth (Opcional para fase posterior de producción)
+# GITHUB_CLIENT_ID=""
+# GITHUB_CLIENT_SECRET=""
+# GOOGLE_CLIENT_ID=""
+# GOOGLE_CLIENT_SECRET=""
 ```
 
 ### 4. Desplegar Base de Datos Local con Docker
 ```bash
-docker compose -f docker/docker-compose.yml up -d
+docker compose -f docker/docker-compose.yml -p notion_app  up -d 
 ```
 
 > **pgAdmin 4:** Accesible en `http://localhost:5050`  
@@ -106,6 +117,7 @@ docker compose -f docker/docker-compose.yml up -d
 
 ### 5. Ejecutar Migraciones de Prisma
 ```bash
+pnpm prisma generate
 pnpm prisma migrate dev --name init
 ```
 
@@ -120,8 +132,8 @@ Accede a `http://localhost:3000`.
 ## 🗺️ Roadmap de Desarrollo
 
 - [x] **Fase 1: Setup Local & Dockerización** — Estructura Next.js 16, PostgreSQL en Docker, configuración Prisma v7 sin errores de diagnóstico y migración de tablas inicial.
-- [ ] **Fase 2: Autenticación & Layout Base** — Integración con Auth.js (v5), navegación por subpáginas y creación de espacios de trabajo.
-- [ ] **Fase 3: Editor Core de Bloques** — Tiptap/BlockNote con soporte de menú `/`, autosave debounced y papelera.
+- [x] **Fase 2: Autenticación & Layout Base** — Integración con Auth.js (v5), navegación por subpáginas y creación de espacios de trabajo.
+- [x] **Fase 3: Editor Core de Bloques** — BlockNote con soporte de menú `/`, autosave debounced y papelera.
 - [ ] **Fase 4: CI/CD & Despliegue Cloud** — Configuración de Neon.tech, pipelines de verificación en GitHub Actions y despliegue en Vercel.
 
 ## 📄 Licencia
