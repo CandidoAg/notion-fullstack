@@ -4,13 +4,27 @@ import { db } from "@/lib/db";
 import { auth } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 
-export async function getOrCreateWorkspace() {
+// ============================================================================
+// HELPER DE AUTENTICACIÓN
+// ============================================================================
+
+async function getAuthenticatedUser() {
   const session = await auth();
   const userId = session?.user?.id || (session?.user as { id?: string })?.id;
 
   if (!userId) {
     throw new Error("No autorizado: Falta ID de usuario en la sesión");
   }
+
+  return { session, userId };
+}
+
+// ============================================================================
+// ENTIDAD: WORKSPACE
+// ============================================================================
+
+export async function getOrCreateWorkspace() {
+  const { session, userId } = await getAuthenticatedUser();
 
   let workspace = await db.workspace.findFirst({
     where: { ownerId: userId },
@@ -28,9 +42,100 @@ export async function getOrCreateWorkspace() {
   return workspace;
 }
 
+export async function getUserWorkspaces() {
+  const { session, userId } = await getAuthenticatedUser();
+
+  const workspaces = await db.workspace.findMany({
+    where: { ownerId: userId },
+    orderBy: { createdAt: "asc" },
+  });
+
+  if (workspaces.length === 0) {
+    const defaultWs = await db.workspace.create({
+      data: {
+        name: `Workspace de ${session?.user?.name || "Usuario"}`,
+        ownerId: userId,
+      },
+    });
+    return [defaultWs];
+  }
+
+  return workspaces;
+}
+
+export async function createWorkspace(name: string) {
+  const { userId } = await getAuthenticatedUser();
+
+  if (!name.trim()) {
+    throw new Error("El nombre del workspace es obligatorio");
+  }
+
+  const newWorkspace = await db.workspace.create({
+    data: {
+      name: name.trim(),
+      ownerId: userId,
+    },
+  });
+
+  revalidatePath("/");
+  return newWorkspace;
+}
+
+export async function updateWorkspace({
+  id,
+  name,
+}: {
+  id: string;
+  name: string;
+}) {
+  const { userId } = await getAuthenticatedUser();
+
+  if (!name.trim()) {
+    throw new Error("El nombre no puede estar vacío");
+  }
+
+  const updated = await db.workspace.update({
+    where: {
+      id,
+      ownerId: userId,
+    },
+    data: {
+      name: name.trim(),
+    },
+  });
+
+  revalidatePath("/");
+  return updated;
+}
+
+export async function deleteWorkspace(id: string) {
+  const { userId } = await getAuthenticatedUser();
+
+  const count = await db.workspace.count({
+    where: { ownerId: userId },
+  });
+
+  if (count <= 1) {
+    throw new Error("No puedes eliminar tu único workspace activo.");
+  }
+
+  await db.workspace.delete({
+    where: {
+      id,
+      ownerId: userId,
+    },
+  });
+
+  revalidatePath("/");
+  return { success: true };
+}
+
+// ============================================================================
+// ENTIDAD: DOCUMENT
+// ============================================================================
+
 export async function getDocuments(workspaceId: string, parentDocumentId?: string) {
-  const session = await auth();
-  if (!session) throw new Error("No autorizado");
+  await getAuthenticatedUser();
 
   return await db.document.findMany({
     where: {
@@ -45,23 +150,24 @@ export async function getDocuments(workspaceId: string, parentDocumentId?: strin
 export async function createDocument({
   title = "Sin título",
   parentDocumentId,
+  workspaceId,
 }: {
   title?: string;
   parentDocumentId?: string;
+  workspaceId?: string;
 }) {
-  const session = await auth();
-  const userId = session?.user?.id || (session?.user as { id?: string })?.id;
+  const { userId } = await getAuthenticatedUser();
 
-  if (!userId) {
-    throw new Error("No autorizado: Falta ID de usuario en la sesión");
+  let targetWorkspaceId = workspaceId;
+  if (!targetWorkspaceId) {
+    const defaultWs = await getOrCreateWorkspace();
+    targetWorkspaceId = defaultWs.id;
   }
-
-  const workspace = await getOrCreateWorkspace();
 
   const newDocument = await db.document.create({
     data: {
       title,
-      workspaceId: workspace.id,
+      workspaceId: targetWorkspaceId,
       authorId: userId,
       parentDocumentId: parentDocumentId || null,
     },
@@ -71,7 +177,6 @@ export async function createDocument({
   return newDocument;
 }
 
-// Actualizar campos generales del documento (como el título)
 export async function updateDocument({
   id,
   title,
@@ -79,8 +184,7 @@ export async function updateDocument({
   id: string;
   title?: string;
 }) {
-  const session = await auth();
-  if (!session) throw new Error("No autorizado");
+  await getAuthenticatedUser();
 
   const updated = await db.document.update({
     where: { id },
@@ -94,13 +198,26 @@ export async function updateDocument({
   return updated;
 }
 
-// NUEVO: Guardar y sincronizar los bloques de BlockNote en la tabla relacional Block
+export async function archiveDocument(id: string) {
+  await getAuthenticatedUser();
+
+  const archived = await db.document.update({
+    where: { id },
+    data: { isArchived: true },
+  });
+
+  revalidatePath("/");
+  return archived;
+}
+
+// ============================================================================
+// ENTIDAD: BLOCK
+// ============================================================================
+
 export async function updateDocumentBlocks(documentId: string, blocks: any[]) {
-  const session = await auth();
-  if (!session) throw new Error("No autorizado");
+  await getAuthenticatedUser();
 
   try {
-    // Transacción: borra los bloques anteriores del documento e inserta los nuevos de golpe
     await db.$transaction([
       db.block.deleteMany({ where: { documentId } }),
       db.block.createMany({
@@ -121,18 +238,4 @@ export async function updateDocumentBlocks(documentId: string, blocks: any[]) {
     console.error("Error al guardar bloques en la base de datos:", error);
     throw new Error("No se pudieron guardar los bloques");
   }
-}
-
-// Mover a la papelera (archivar)
-export async function archiveDocument(id: string) {
-  const session = await auth();
-  if (!session) throw new Error("No autorizado");
-
-  const archived = await db.document.update({
-    where: { id },
-    data: { isArchived: true },
-  });
-
-  revalidatePath("/");
-  return archived;
 }

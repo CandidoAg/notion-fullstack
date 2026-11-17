@@ -5,7 +5,7 @@ import { useRouter, usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { UserMenu } from "./UserMenu";
 import { SettingsModal } from "@/components/modals/SettingsModal";
-import { createDocument, getDocuments, getOrCreateWorkspace, archiveDocument, updateDocument } from "@/actions/documents";
+import { createDocument, getDocuments, getOrCreateWorkspace, archiveDocument, updateDocument, createWorkspace } from "@/actions/documents";
 import { Plus, Home, Search, SlidersHorizontal, FileText, Loader2, MoreHorizontal, Trash2, Edit2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,6 +14,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {WorkspaceModal} from "@/components/modals/WorkspaceModal";
 
 interface DocumentItem {
   id: string;
@@ -32,6 +33,8 @@ export function Sidebar() {
   const [creating, setCreating] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | undefined>(undefined);
+  const [isWorkspaceModalOpen, setIsWorkspaceModalOpen] = useState(false);
 
   // Referencia para el debounce al renombrar desde el Sidebar
   const renameTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -41,7 +44,12 @@ export function Sidebar() {
       if (status !== "authenticated") return;
       try {
         const workspace = await getOrCreateWorkspace();
-        const docs = await getDocuments(workspace.id);
+        // Si tenemos un workspace guardado en localStorage para este usuario, lo usamos
+        const savedWsId = localStorage.getItem("opennotion_active_workspace");
+        const targetWsId = savedWsId || workspace.id;
+        
+        setActiveWorkspaceId(targetWsId);
+        const docs = await getDocuments(targetWsId);
         setDocuments(docs);
       } catch (error) {
         console.error("Error al cargar documentos:", error);
@@ -57,10 +65,37 @@ export function Sidebar() {
     }
   }, [status]);
 
+  // Al crear un workspace desde el modal:
+  const handleCreateWorkspace = async (name: string) => {
+    const newWs = await createWorkspace(name);
+    setActiveWorkspaceId(newWs.id);
+    localStorage.setItem("opennotion_active_workspace", newWs.id);
+    const docs = await getDocuments(newWs.id);
+    setDocuments(docs);
+    router.push("/");
+  };
+
+  // Función para cambiar de workspace desde el menú
+  const handleSelectWorkspace = async (wsId: string) => {
+    setActiveWorkspaceId(wsId);
+    localStorage.setItem("opennotion_active_workspace", wsId);
+    setLoading(true);
+    try {
+      const docs = await getDocuments(wsId);
+      setDocuments(docs);
+      router.push("/");
+    } catch (error) {
+      console.error("Error al cambiar de workspace:", error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleCreateDocument = async () => {
     try {
       setCreating(true);
-      const newDoc = await createDocument({ title: "Sin título" });
+      // Pasamos el workspace activo actual para que se cree en el sitio correcto
+      const newDoc = await createDocument({ title: "Sin título", workspaceId: activeWorkspaceId });
       setDocuments((prev) => [newDoc, ...prev]);
       router.push(`/doc/${newDoc.id}`);
     } catch (error) {
@@ -283,13 +318,23 @@ export function Sidebar() {
             <span>Personalizar la barra lateral</span>
           </button>
 
-          <UserMenu onOpenSettings={() => setIsSettingsOpen(true)} />
+          <UserMenu 
+            onOpenSettings={() => setIsSettingsOpen(true)} 
+            activeWorkspaceId={activeWorkspaceId}
+            onSelectWorkspace={handleSelectWorkspace}
+            onOpenNewWorkspace={() => setIsWorkspaceModalOpen(true)}
+          />
         </div>
       </aside>
 
       <SettingsModal 
         isOpen={isSettingsOpen} 
         onClose={() => setIsSettingsOpen(false)} 
+      />
+      <WorkspaceModal
+        isOpen={isWorkspaceModalOpen}
+        onClose={() => setIsWorkspaceModalOpen(false)}
+        onCreate={handleCreateWorkspace}
       />
     </>
   );
