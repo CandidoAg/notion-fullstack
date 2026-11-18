@@ -5,8 +5,26 @@ import { useRouter, usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { UserMenu } from "./UserMenu";
 import { SettingsModal } from "@/components/modals/SettingsModal";
-import { createDocument, getDocuments, getOrCreateWorkspace, archiveDocument, updateDocument, createWorkspace } from "@/actions/documents";
-import { Plus, Home, Search, SlidersHorizontal, FileText, Loader2, MoreHorizontal, Trash2, Edit2 } from "lucide-react";
+import {
+  createDocument,
+  getDocuments,
+  getOrCreateWorkspace,
+  getUserWorkspaces,
+  archiveDocument,
+  updateDocument,
+  createWorkspace,
+} from "@/actions/documents";
+import {
+  Plus,
+  Home,
+  Search,
+  SlidersHorizontal,
+  FileText,
+  Loader2,
+  MoreHorizontal,
+  Trash2,
+  Edit2,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -14,7 +32,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {WorkspaceModal} from "@/components/modals/WorkspaceModal";
+import { WorkspaceModal } from "@/components/modals/WorkspaceModal";
 
 interface DocumentItem {
   id: string;
@@ -26,7 +44,7 @@ export function Sidebar() {
   const router = useRouter();
   const pathname = usePathname();
   const { status } = useSession();
-  
+
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -39,15 +57,23 @@ export function Sidebar() {
   // Referencia para el debounce al renombrar desde el Sidebar
   const renameTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
+  // Carga inicial y validación de workspaces
   useEffect(() => {
     async function loadWorkspaceData() {
       if (status !== "authenticated") return;
       try {
-        const workspace = await getOrCreateWorkspace();
-        // Si tenemos un workspace guardado en localStorage para este usuario, lo usamos
+        const userWorkspaces = await getUserWorkspaces();
+        const defaultWorkspace = userWorkspaces[0] || (await getOrCreateWorkspace());
+
         const savedWsId = localStorage.getItem("opennotion_active_workspace");
-        const targetWsId = savedWsId || workspace.id;
-        
+        const isValidSavedWs = savedWsId && userWorkspaces.some((ws) => ws.id === savedWsId);
+
+        const targetWsId = isValidSavedWs ? savedWsId : defaultWorkspace.id;
+
+        if (targetWsId !== savedWsId) {
+          localStorage.setItem("opennotion_active_workspace", targetWsId);
+        }
+
         setActiveWorkspaceId(targetWsId);
         const docs = await getDocuments(targetWsId);
         setDocuments(docs);
@@ -65,7 +91,7 @@ export function Sidebar() {
     }
   }, [status]);
 
-  // Al crear un workspace desde el modal:
+  // Manejadores de acciones
   const handleCreateWorkspace = async (name: string) => {
     const newWs = await createWorkspace(name);
     setActiveWorkspaceId(newWs.id);
@@ -75,7 +101,6 @@ export function Sidebar() {
     router.push("/");
   };
 
-  // Función para cambiar de workspace desde el menú
   const handleSelectWorkspace = async (wsId: string) => {
     setActiveWorkspaceId(wsId);
     localStorage.setItem("opennotion_active_workspace", wsId);
@@ -94,9 +119,20 @@ export function Sidebar() {
   const handleCreateDocument = async () => {
     try {
       setCreating(true);
-      // Pasamos el workspace activo actual para que se cree en el sitio correcto
-      const newDoc = await createDocument({ title: "Sin título", workspaceId: activeWorkspaceId });
-      setDocuments((prev) => [newDoc, ...prev]);
+      const newDoc = await createDocument({
+        title: "Sin título",
+        workspaceId: activeWorkspaceId,
+      });
+
+      if (newDoc.workspaceId !== activeWorkspaceId) {
+        setActiveWorkspaceId(newDoc.workspaceId);
+        localStorage.setItem("opennotion_active_workspace", newDoc.workspaceId);
+        const updatedDocs = await getDocuments(newDoc.workspaceId);
+        setDocuments(updatedDocs);
+      } else {
+        setDocuments((prev) => [newDoc, ...prev]);
+      }
+
       router.push(`/doc/${newDoc.id}`);
     } catch (error) {
       console.error("Error al crear el documento:", error);
@@ -105,7 +141,7 @@ export function Sidebar() {
     }
   };
 
-  const handleDelete = async (e: React.MouseEvent, id: string) => {
+  const handleDeleteDocument = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
     try {
       await archiveDocument(id);
@@ -125,12 +161,11 @@ export function Sidebar() {
     if (!editTitle.trim()) return;
     try {
       await updateDocument({ id, title: editTitle });
-      
+
       setDocuments((prev) =>
         prev.map((doc) => (doc.id === id ? { ...doc, title: editTitle } : doc))
       );
 
-      // Disparar evento para que el Editor abierto se entere
       window.dispatchEvent(
         new CustomEvent("document-title-updated", {
           detail: { id, title: editTitle },
@@ -140,6 +175,58 @@ export function Sidebar() {
       setEditingId(null);
     } catch (error) {
       console.error("Error al renombrar:", error);
+    }
+  };
+
+  const handleTitleInputChange = (docId: string, newTitle: string) => {
+    setEditTitle(newTitle);
+
+    if (renameTimeoutRef.current) {
+      clearTimeout(renameTimeoutRef.current);
+    }
+
+    renameTimeoutRef.current = setTimeout(async () => {
+      if (!newTitle.trim()) return;
+      try {
+        await updateDocument({ id: docId, title: newTitle });
+
+        setDocuments((prev) =>
+          prev.map((d) => (d.id === docId ? { ...d, title: newTitle } : d))
+        );
+
+        window.dispatchEvent(
+          new CustomEvent("document-title-updated", {
+            detail: { id: docId, title: newTitle },
+          })
+        );
+      } catch (error) {
+        console.error("Error al actualizar en tiempo real:", error);
+      }
+    }, 500);
+  };
+
+  const handleWorkspaceDeleted = async (deletedId: string, fallbackId: string) => {
+    if (activeWorkspaceId === deletedId) {
+      setActiveWorkspaceId(fallbackId);
+      localStorage.setItem("opennotion_active_workspace", fallbackId);
+      try {
+        const docs = await getDocuments(fallbackId);
+        setDocuments(docs);
+      } catch (error) {
+        console.error("Error al cargar documentos del workspace alternativo:", error);
+      }
+    }
+    router.push("/");
+  };
+
+  const handleWorkspaceUpdated = async () => {
+    if (activeWorkspaceId) {
+      try {
+        const docs = await getDocuments(activeWorkspaceId);
+        setDocuments(docs);
+      } catch (error) {
+        console.error("Error al actualizar documentos:", error);
+      }
     }
   };
 
@@ -168,12 +255,14 @@ export function Sidebar() {
               <Search className="h-3.5 w-3.5" />
               <span>Buscar o preguntar</span>
             </div>
-            <kbd className="text-[10px] bg-zinc-200 dark:bg-zinc-800 px-1 rounded text-zinc-500">Ctrl K</kbd>
+            <kbd className="text-[10px] bg-zinc-200 dark:bg-zinc-800 px-1 rounded text-zinc-500">
+              Ctrl K
+            </kbd>
           </button>
 
           {/* Inicio */}
           <div className="space-y-0.5 text-xs font-medium text-zinc-700 dark:text-zinc-300">
-            <button 
+            <button
               onClick={() => router.push("/")}
               className="w-full flex items-center gap-2 px-2 py-1.5 hover:bg-zinc-200/60 dark:hover:bg-zinc-800/60 rounded-md transition-colors"
             >
@@ -186,18 +275,22 @@ export function Sidebar() {
           <div className="pt-2">
             <div className="flex items-center justify-between px-2 text-[11px] font-semibold text-zinc-400 dark:text-zinc-500 mb-1">
               <span>Privado</span>
-              <Button 
-                variant="ghost" 
-                size="icon" 
-                className="h-4 w-4" 
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-4 w-4"
                 onClick={handleCreateDocument}
                 disabled={creating}
               >
-                {creating ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
+                {creating ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Plus className="h-3 w-3" />
+                )}
               </Button>
             </div>
 
-            {/* Lista de Documentos con Acciones */}
+            {/* Lista de Documentos */}
             <div className="space-y-0.5">
               {loading ? (
                 <div className="px-2 py-1 text-xs text-zinc-400 flex items-center gap-2">
@@ -215,8 +308,8 @@ export function Sidebar() {
                       key={doc.id}
                       onClick={() => !isEditing && router.push(`/doc/${doc.id}`)}
                       className={`group w-full flex items-center justify-between px-2 py-1 rounded-md text-xs cursor-pointer transition-colors ${
-                        isActive 
-                          ? "bg-zinc-200/80 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium" 
+                        isActive
+                          ? "bg-zinc-200/80 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium"
                           : "text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200/60 dark:hover:bg-zinc-800/60"
                       }`}
                     >
@@ -227,34 +320,7 @@ export function Sidebar() {
                             autoFocus
                             type="text"
                             value={editTitle}
-                            onChange={(e) => {
-                              const newTitle = e.target.value;
-                              setEditTitle(newTitle);
-
-                              if (renameTimeoutRef.current) {
-                                clearTimeout(renameTimeoutRef.current);
-                              }
-
-                              // Debounce de 500ms en tiempo real al renombrar desde el Sidebar
-                              renameTimeoutRef.current = setTimeout(async () => {
-                                if (!newTitle.trim()) return;
-                                try {
-                                  await updateDocument({ id: doc.id, title: newTitle });
-
-                                  setDocuments((prev) =>
-                                    prev.map((d) => (d.id === doc.id ? { ...d, title: newTitle } : d))
-                                  );
-
-                                  window.dispatchEvent(
-                                    new CustomEvent("document-title-updated", {
-                                      detail: { id: doc.id, title: newTitle },
-                                    })
-                                  );
-                                } catch (error) {
-                                  console.error("Error al actualizar en tiempo real:", error);
-                                }
-                              }, 500);
-                            }}
+                            onChange={(e) => handleTitleInputChange(doc.id, e.target.value)}
                             onBlur={() => handleRenameSubmit(doc.id)}
                             onKeyDown={(e) => {
                               if (e.key === "Enter") {
@@ -270,12 +336,15 @@ export function Sidebar() {
                         )}
                       </div>
 
-                      {/* Botón de Opciones (aparece al hacer hover) */}
                       {!isEditing && (
                         <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1 transition-opacity">
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
-                              <Button variant="ghost" size="icon" className="h-5 w-5 p-0 hover:bg-zinc-300 dark:hover:bg-zinc-700">
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-5 w-5 p-0 hover:bg-zinc-300 dark:hover:bg-zinc-700"
+                              >
                                 <MoreHorizontal className="h-3 w-3 text-zinc-500" />
                               </Button>
                             </DropdownMenuTrigger>
@@ -291,7 +360,7 @@ export function Sidebar() {
                                 <Edit2 className="h-3 w-3" /> Renombrar
                               </DropdownMenuItem>
                               <DropdownMenuItem
-                                onClick={(e) => handleDelete(e, doc.id)}
+                                onClick={(e) => handleDeleteDocument(e, doc.id)}
                                 className="cursor-pointer gap-2 text-red-600 dark:text-red-400"
                               >
                                 <Trash2 className="h-3 w-3" /> Eliminar
@@ -310,7 +379,7 @@ export function Sidebar() {
 
         {/* Parte Inferior */}
         <div className="p-2 border-t border-zinc-200/60 dark:border-zinc-800/60 space-y-1">
-          <button 
+          <button
             onClick={() => setIsSettingsOpen(true)}
             className="w-full flex items-center gap-2 px-2 py-1.5 hover:bg-zinc-200/60 dark:hover:bg-zinc-800/60 rounded-md text-xs text-zinc-500 dark:text-zinc-400 transition-colors"
           >
@@ -318,8 +387,8 @@ export function Sidebar() {
             <span>Personalizar la barra lateral</span>
           </button>
 
-          <UserMenu 
-            onOpenSettings={() => setIsSettingsOpen(true)} 
+          <UserMenu
+            onOpenSettings={() => setIsSettingsOpen(true)}
             activeWorkspaceId={activeWorkspaceId}
             onSelectWorkspace={handleSelectWorkspace}
             onOpenNewWorkspace={() => setIsWorkspaceModalOpen(true)}
@@ -327,9 +396,12 @@ export function Sidebar() {
         </div>
       </aside>
 
-      <SettingsModal 
-        isOpen={isSettingsOpen} 
-        onClose={() => setIsSettingsOpen(false)} 
+      <SettingsModal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        activeWorkspaceId={activeWorkspaceId}
+        onWorkspaceDeleted={handleWorkspaceDeleted}
+        onWorkspaceUpdated={handleWorkspaceUpdated}
       />
       <WorkspaceModal
         isOpen={isWorkspaceModalOpen}

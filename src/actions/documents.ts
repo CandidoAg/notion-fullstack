@@ -159,6 +159,17 @@ export async function createDocument({
   const { userId } = await getAuthenticatedUser();
 
   let targetWorkspaceId = workspaceId;
+
+  // Validar que el workspace existe y pertenece al usuario (evita error P2003 tras borrar un workspace)
+  if (targetWorkspaceId) {
+    const wsExists = await db.workspace.findFirst({
+      where: { id: targetWorkspaceId, ownerId: userId },
+    });
+    if (!wsExists) {
+      targetWorkspaceId = undefined;
+    }
+  }
+
   if (!targetWorkspaceId) {
     const defaultWs = await getOrCreateWorkspace();
     targetWorkspaceId = defaultWs.id;
