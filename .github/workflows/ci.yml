@@ -38,13 +38,14 @@ jobs:
       - name: Generate Prisma Client
         run: pnpm prisma generate
 
-      - name: Save workspace source and dependencies
+      - name: Save workspace source (excluding node_modules)
         uses: actions/upload-artifact@v4
         with:
           name: workspace-source
           path: |
             .
-            !node_modules/.cache
+            !node_modules
+            !.git
           include-hidden-files: true
 
   build-and-test:
