@@ -9,6 +9,7 @@ import bcrypt from "bcryptjs";
 export const { handlers, auth, signIn, signOut } = NextAuth({
   adapter: PrismaAdapter(db),
   secret: process.env.AUTH_SECRET,
+  trustHost: true,
   logger: {
     error(error: Error) {
       if (error.message?.includes("CredentialsSignin") || error.name === "CredentialsSignin") {
@@ -53,7 +54,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             return null;
           }
 
-          return user;
+          return {
+            id: user.id,
+            name: user.name,
+            email: user.email,
+          };
         } catch {
           return null;
         }
@@ -74,17 +79,14 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   pages: {
     signIn: "/login",
   },
-  // ---> AÑADIR ESTOS CALLBACKS AQUÍ <---
   callbacks: {
     async jwt({ token, user }) {
-      // Cuando el usuario inicia sesión por primera vez, el objeto 'user' está disponible
       if (user) {
         token.id = user.id;
       }
       return token;
     },
     async session({ session, token }) {
-      // Inyectamos el ID del token dentro de session.user
       if (session.user && token.id) {
         session.user.id = token.id as string;
       }
