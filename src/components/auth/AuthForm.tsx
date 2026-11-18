@@ -49,8 +49,7 @@ export function AuthForm({ mode }: AuthFormProps) {
           setError("Credenciales incorrectas.");
           setLoading(false);
         } else if (res?.ok) {
-          router.push("/");
-          router.refresh();
+          window.location.href = "/";
         }
       } else {
         const res = await fetch("/api/auth/register", {
