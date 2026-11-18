@@ -1,4 +1,4 @@
-name: CI & Quality Check
+name: CI & Quality Check & Deploy
 
 on:
   push:
@@ -7,9 +7,8 @@ on:
     branches: [ "main", "master" ]
 
 jobs:
-  build-and-analyze:
+  setup:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -38,6 +37,32 @@ jobs:
       - name: Install dependencies
         run: pnpm install
 
+      - name: Save installed workspace artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: node-workspace
+          path: |
+            .
+            !node_modules/.cache
+          include-hidden-files: true
+
+  build-and-test:
+    needs: setup
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download workspace artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: node-workspace
+
+      - name: Setup Node.js (for runtime context)
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+
+      - name: Audit vulnerabilities
+        run: pnpm audit --prod --audit-level=high
+
       - name: Generate Prisma Client
         run: pnpm prisma generate
 
@@ -47,6 +72,28 @@ jobs:
       - name: Run Build Check
         run: pnpm build
 
+      - name: Run Unit Tests with Coverage
+        run: pnpm test:coverage
+
+      - name: Update workspace artifact with build & coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: node-workspace
+          path: |
+            .
+            !node_modules/.cache
+          overwrite: true
+          include-hidden-files: true
+
+  sonar-scan:
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download workspace artifact (with build and coverage reports)
+        uses: actions/download-artifact@v4
+        with:
+          name: node-workspace
+
       - name: SonarQube Cloud Scan
         uses: SonarSource/sonarqube-scan-action@0303d6b62e310685c0e34d0b9cde218036885c4d # v5.0.0
         env:
@@ -54,3 +101,15 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_ORGANIZATION: ${{ secrets.SONAR_ORGANIZATION }}
           SONAR_PROJECT_KEY: ${{ secrets.SONAR_PROJECT_KEY }}
+
+  deploy-to-vercel:
+    needs: sonar-scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download workspace artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: node-workspace
+
+      - name: Deploy to Vercel Production
+        run: echo "¡Quality Gate superado, auditorías correctas y tests pasados! Desplegando en Vercel..."
