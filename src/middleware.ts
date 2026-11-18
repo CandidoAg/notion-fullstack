@@ -3,11 +3,14 @@ import type { NextRequest } from "next/server";
 import { getToken } from "next-auth/jwt";
 
 export async function middleware(req: NextRequest) {
-  const token = await getToken({ 
-    req, 
-    secret: process.env.AUTH_SECRET 
+  const isSecure = req.nextUrl.protocol === "https:" || process.env.NODE_ENV === "production";
+
+  const token = await getToken({
+    req,
+    secret: process.env.AUTH_SECRET,
+    secureCookie: isSecure,
   });
-  
+
   const isLoggedIn = !!token;
   const { pathname } = req.nextUrl;
 
