@@ -188,7 +188,7 @@ export function SettingsModal({
                             variant="ghost"
                             className="h-7 w-7 text-emerald-600"
                             disabled={isBusy}
-                            onClick={() => handleSaveRename(ws.id)}
+                            onClick={() => void handleSaveRename(ws.id)}
                           >
                             {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
                           </Button>
@@ -212,7 +212,7 @@ export function SettingsModal({
                               variant="destructive"
                               className="h-6 px-2 text-[11px]"
                               disabled={isBusy}
-                              onClick={() => handleConfirmDelete(ws.id)}
+                              onClick={() => void handleConfirmDelete(ws.id)}
                             >
                               {isBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : "Sí, borrar"}
                             </Button>

@@ -245,6 +245,14 @@ export function Sidebar() {
     };
   }, []);
 
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (inputRef.current) {
+      inputRef.current.focus();
+    }
+  }, []);
+
   return (
     <>
       <aside className="w-60 bg-zinc-100/70 dark:bg-zinc-900/60 border-r border-zinc-200/80 dark:border-zinc-800/80 flex flex-col justify-between h-screen select-none">
@@ -317,7 +325,7 @@ export function Sidebar() {
                         <FileText className="h-3.5 w-3.5 text-zinc-400 shrink-0" />
                         {isEditing ? (
                           <input
-                            autoFocus
+                            ref={inputRef}
                             type="text"
                             value={editTitle}
                             onChange={(e) => handleTitleInputChange(doc.id, e.target.value)}
@@ -360,7 +368,7 @@ export function Sidebar() {
                                 <Edit2 className="h-3 w-3" /> Renombrar
                               </DropdownMenuItem>
                               <DropdownMenuItem
-                                onClick={(e) => handleDeleteDocument(e, doc.id)}
+                                onClick={(e) => void handleDeleteDocument(e, doc.id)}
                                 className="cursor-pointer gap-2 text-red-600 dark:text-red-400"
                               >
                                 <Trash2 className="h-3 w-3" /> Eliminar

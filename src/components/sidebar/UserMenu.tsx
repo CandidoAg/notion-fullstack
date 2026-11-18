@@ -38,7 +38,7 @@ export function UserMenu({ onOpenSettings, onOpenNewWorkspace, activeWorkspaceId
         console.error("Error al cargar workspaces:", error);
       }
     }
-    loadWorkspaces();
+    void loadWorkspaces();
 
     window.addEventListener("workspaces-updated", loadWorkspaces);
     return () => {
