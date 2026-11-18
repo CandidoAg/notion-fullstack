@@ -134,7 +134,9 @@ Accede a `http://localhost:3000`.
 - [x] **Fase 1: Setup Local & Dockerización** — Estructura Next.js 16, PostgreSQL en Docker, configuración Prisma v7 sin errores de diagnóstico y migración de tablas inicial.
 - [x] **Fase 2: Autenticación & Layout Base** — Integración con Auth.js (v5), navegación por subpáginas y creación de espacios de trabajo.
 - [x] **Fase 3: Editor Core de Bloques** — BlockNote con soporte de menú `/`, autosave debounced y papelera.
-- [ ] **Fase 4: CI/CD & Despliegue Cloud** — Configuración de Neon.tech, pipelines de verificación en GitHub Actions y despliegue en Vercel.
+- [ ] **Fase 4: DevOps, GitHub Actions & Calidad de Código (SonarQube)** — Configuración de repositorios, pipelines automatizados de CI y escaneo estático de seguridad/bugs con SonarQube y despliegue inicial en Vercel.
+- [ ] **Fase 5: Autenticación Avanzada (OAuth)** — Integración de proveedores adicionales (Google y GitHub) en Auth.js para acceso con un clic.
+- [ ] **Fase 6: Enriquecimiento de Páginas (Iconos, Portadas y Subpáginas)** — Selector de iconos y portadas personalizadas, árbol de subpáginas desplegable mediante autorreferencia y vista dedicada de Papelera (*Trash*).
 
 ## 📄 Licencia
 
