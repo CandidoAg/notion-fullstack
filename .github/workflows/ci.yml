@@ -33,7 +33,7 @@ jobs:
             ${{ runner.os }}-pnpm-store-
 
       - name: Install dependencies
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
 
       - name: Generate Prisma Client
         run: pnpm prisma generate
@@ -77,10 +77,11 @@ jobs:
             ${{ runner.os }}-pnpm-store-
 
       - name: Install dependencies (from cache)
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
 
       - name: Run Unit Tests with Coverage
         run: pnpm test:coverage
+
       - name: Run Build Check
         run: pnpm build
 
@@ -119,7 +120,7 @@ jobs:
             ${{ runner.os }}-pnpm-store-
 
       - name: Install dependencies (from cache)
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
 
       - name: Audit vulnerabilities
         run: pnpm audit --prod --audit-level=high

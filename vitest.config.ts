@@ -7,11 +7,35 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
+    pool: 'threads',
+    maxWorkers: 1,
+    server: {
+      deps: {
+        inline: ['@swc/helpers'],
+      },
+    },
     coverage: {
       provider: 'v8',
       reporter: ['text', 'lcov'],
-      include: ['src/**/*.tsx', 'src/**/*.ts'],
-      exclude: ['src/app/api/**/*', 'src/generated/**/*'],
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: [
+        'src/**/*.d.ts',
+        'src/**/__tests__/**',
+        'src/**/*.test.{ts,tsx}',
+        'src/components/ui/**',
+        'src/app/**/page.tsx',
+        'src/app/**/layout.tsx',
+        'src/lib/db.ts',
+        'src/middleware.ts',
+        'src/lib/utils.ts',
+        'src/app/api/auth/[...nextauth]/route.ts',
+      ],
+      thresholds: {
+        lines: 80,
+        branches: 80,
+        functions: 80,
+        statements: 80,
+      },
     },
   },
   resolve: {
