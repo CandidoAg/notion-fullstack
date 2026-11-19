@@ -223,21 +223,31 @@ describe("Sidebar", () => {
     await waitFor(() => expect(addBtn).not.toBeDisabled());
   });
 
-  it("creates documents in active or another workspace and handles remote title updates", async () => {
+  it("creates documents in active or another workspace, navigates with Enter key, and handles remote title updates", async () => {
     const user = userEvent.setup();
     vi.mocked(getUserWorkspaces).mockResolvedValueOnce(mockWorkspaces as never);
     vi.mocked(getDocuments)
       .mockResolvedValueOnce([{ id: "doc-1", title: "Nota 1", icon: null }] as never)
       .mockResolvedValueOnce([{ id: "doc-2", title: "Doc WS2", icon: null }] as never);
-    vi.mocked(createDocument).mockResolvedValueOnce({
-      id: "doc-2",
-      title: "Sin título",
-      icon: null,
-      workspaceId: "ws-2",
-    } as never);
+    vi.mocked(createDocument)
+      .mockResolvedValueOnce({
+        id: "doc-same-ws",
+        title: "Nota Mismo WS",
+        icon: null,
+        workspaceId: "ws-1",
+      } as never)
+      .mockResolvedValueOnce({
+        id: "doc-2",
+        title: "Sin título",
+        icon: null,
+        workspaceId: "ws-2",
+      } as never);
 
     render(<Sidebar />);
-    expect(await screen.findByText("Nota 1")).toBeInTheDocument();
+    const docLink = await screen.findByRole("link", { name: /nota 1/i });
+
+    fireEvent.keyDown(docLink, { key: "Enter", code: "Enter" });
+    expect(pushMock).toHaveBeenCalledWith("/doc/doc-1");
 
     act(() => {
       window.dispatchEvent(
@@ -249,8 +259,16 @@ describe("Sidebar", () => {
     expect(await screen.findByText("Nota Remota")).toBeInTheDocument();
 
     const addBtn = screen.getByText("Privado").parentElement!.querySelector("button")!;
-    await user.click(addBtn);
 
+    // Crear documento en el mismo workspace activo ("ws-1")
+    await user.click(addBtn);
+    await waitFor(() => {
+      expect(pushMock).toHaveBeenCalledWith("/doc/doc-same-ws");
+    });
+    expect(await screen.findByText("Nota Mismo WS")).toBeInTheDocument();
+
+    // Crear documento en otro workspace ("ws-2")
+    await user.click(addBtn);
     await waitFor(() => {
       expect(getDocuments).toHaveBeenCalledWith("ws-2");
       expect(pushMock).toHaveBeenCalledWith("/doc/doc-2");
@@ -347,6 +365,7 @@ describe("Sidebar", () => {
       screen.getByRole("button", { name: /personalizar la barra lateral/i })
     );
     await user.click(screen.getByRole("button", { name: "Trigger Update WS" }));
+    await waitFor(() => expect(getDocuments).toHaveBeenCalledWith("ws-2"));
     await user.click(screen.getByRole("button", { name: "Trigger Delete Non-Active WS" }));
     await user.click(screen.getByRole("button", { name: "Trigger Delete WS" }));
     await waitFor(() => expect(getDocuments).toHaveBeenCalledWith("ws-2"));

@@ -2,6 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useSession } from "next-auth/react";
 import { SettingsModal } from "@/components/modals/SettingsModal";
 import {
   getUserWorkspaces,
@@ -37,6 +38,14 @@ describe("SettingsModal", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(useSession).mockReturnValue({
+      data: {
+        user: {
+          name: "Candi",
+          email: "candi@example.com",
+        },
+      },
+    } as never);
   });
 
   it("should render user info in General tab and load workspaces when opened", async () => {
@@ -61,6 +70,30 @@ describe("SettingsModal", () => {
     await waitFor(() => {
       expect(getUserWorkspaces).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("should show fallback name when session user name is undefined and log load error", async () => {
+    const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(useSession).mockReturnValue({
+      data: {
+        user: {
+          email: "sin-nombre@example.com",
+        },
+      },
+    } as never);
+    vi.mocked(getUserWorkspaces).mockRejectedValueOnce(new Error("DB down"));
+
+    render(<SettingsModal isOpen={true} onClose={onClose} />);
+
+    expect(await screen.findByText("No definido")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(consoleSpy).toHaveBeenCalledWith(
+        "Error cargando workspaces:",
+        expect.any(Error)
+      );
+    });
+
+    consoleSpy.mockRestore();
   });
 
   it("should rename a workspace and dispatch workspaces-updated event", async () => {
@@ -107,7 +140,52 @@ describe("SettingsModal", () => {
     dispatchSpy.mockRestore();
   });
 
-  it("should confirm and delete a non-active workspace", async () => {
+  it("should allow canceling rename with Escape or X button and saving with check button", async () => {
+    const user = userEvent.setup();
+    vi.mocked(getUserWorkspaces).mockResolvedValueOnce([
+      { id: "ws-1", name: "Personal" },
+      { id: "ws-2", name: "Trabajo" },
+    ] as never);
+    vi.mocked(updateWorkspace).mockResolvedValueOnce({} as never);
+
+    render(<SettingsModal isOpen={true} onClose={onClose} activeWorkspaceId="ws-1" />);
+
+    await user.click(screen.getByRole("tab", { name: /workspaces/i }));
+    const personalRow = (await screen.findByText("Personal")).closest(
+      "div.flex.items-center.justify-between"
+    )!;
+
+    // Cancelar con Escape
+    await user.click(within(personalRow as HTMLElement).getByTitle("Renombrar workspace"));
+    const inputEsc = screen.getByDisplayValue("Personal");
+    await user.type(inputEsc, "{Escape}");
+    expect(screen.queryByDisplayValue("Personal")).not.toBeInTheDocument();
+
+    // Cancelar con botón X
+    await user.click(within(personalRow as HTMLElement).getByTitle("Renombrar workspace"));
+    const editRow = screen.getByDisplayValue("Personal").closest("div.flex.items-center")!;
+    const actionBtns = within(editRow as HTMLElement).getAllByRole("button");
+    await user.click(actionBtns[1]); // botón X
+    expect(screen.queryByDisplayValue("Personal")).not.toBeInTheDocument();
+
+    // Guardar con botón Check
+    await user.click(within(personalRow as HTMLElement).getByTitle("Renombrar workspace"));
+    const inputSave = screen.getByDisplayValue("Personal");
+    await user.clear(inputSave);
+    await user.type(inputSave, "Personal Editado");
+    const saveRow = inputSave.closest("div.flex.items-center")!;
+    const saveBtns = within(saveRow as HTMLElement).getAllByRole("button");
+    await user.click(saveBtns[0]); // botón Check
+
+    await waitFor(() => {
+      expect(updateWorkspace).toHaveBeenCalledWith({
+        id: "ws-1",
+        name: "Personal Editado",
+      });
+    });
+  });
+
+  it("should confirm and delete a non-active workspace, and allow canceling delete", async () => {
     const user = userEvent.setup();
     vi.mocked(getUserWorkspaces).mockResolvedValueOnce([
       { id: "ws-1", name: "Personal" },
@@ -132,6 +210,12 @@ describe("SettingsModal", () => {
       .closest("div.flex.items-center.justify-between")!;
     await user.click(within(temporalRow as HTMLElement).getByTitle("Eliminar workspace"));
 
+    // Cancelar borrado
+    await user.click(await screen.findByRole("button", { name: /cancelar/i }));
+    expect(deleteWorkspace).not.toHaveBeenCalled();
+
+    // Abrir de nuevo y confirmar borrado
+    await user.click(within(temporalRow as HTMLElement).getByTitle("Eliminar workspace"));
     const confirmBtn = await screen.findByRole("button", { name: /sí, borrar/i });
     await user.click(confirmBtn);
 
