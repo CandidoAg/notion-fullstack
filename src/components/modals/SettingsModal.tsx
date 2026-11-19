@@ -52,7 +52,7 @@ export function SettingsModal({
         setLoadingWs(false);
       }
     }
-    load();
+    void load();
   }, [isOpen]);
 
   const handleSaveRename = async (id: string) => {
@@ -177,7 +177,7 @@ export function SettingsModal({
                             value={editName}
                             onChange={(e) => setEditName(e.target.value)}
                             onKeyDown={(e) => {
-                              if (e.key === "Enter") handleSaveRename(ws.id);
+                              if (e.key === "Enter") void handleSaveRename(ws.id);
                               if (e.key === "Escape") setEditingId(null);
                             }}
                             autoFocus

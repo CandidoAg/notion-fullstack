@@ -85,7 +85,7 @@ export function Sidebar() {
     }
 
     if (status === "authenticated") {
-      loadWorkspaceData();
+      void loadWorkspaceData();
     } else if (status === "unauthenticated") {
       setLoading(false);
     }
@@ -314,7 +314,15 @@ export function Sidebar() {
                   return (
                     <div
                       key={doc.id}
+                      role="link"
+                      tabIndex={isEditing ? -1 : 0}
+                      aria-current={isActive ? "page" : undefined}
                       onClick={() => !isEditing && router.push(`/doc/${doc.id}`)}
+                      onKeyDown={(e) => {
+                        if (!isEditing && e.target === e.currentTarget && e.key === "Enter") {
+                          router.push(`/doc/${doc.id}`);
+                        }
+                      }}
                       className={`group w-full flex items-center justify-between px-2 py-1 rounded-md text-xs cursor-pointer transition-colors ${
                         isActive
                           ? "bg-zinc-200/80 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium"
@@ -332,7 +340,7 @@ export function Sidebar() {
                             onBlur={() => handleRenameSubmit(doc.id)}
                             onKeyDown={(e) => {
                               if (e.key === "Enter") {
-                                handleRenameSubmit(doc.id);
+                                void handleRenameSubmit(doc.id);
                                 e.currentTarget.blur();
                               }
                             }}
