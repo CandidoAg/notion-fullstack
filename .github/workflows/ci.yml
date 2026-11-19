@@ -155,5 +155,13 @@ jobs:
     needs: sonar-scan
     runs-on: ubuntu-latest
     steps:
-      - name: Deploy to Vercel Production
-        run: echo "¡Quality Gate superado, auditorías correctas y tests pasados! Desplegando en Vercel..."
+      - name: Trigger Vercel Deploy Hook
+        env:
+          DEPLOY_HOOK_URL: ${{ secrets.VERCEL_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$DEPLOY_HOOK_URL" ]; then
+            echo "Falta VERCEL_DEPLOY_HOOK_URL en los secretos del repositorio."
+            exit 1
+          fi
+          curl -fsSL -X POST "$DEPLOY_HOOK_URL"
+          echo "Despliegue disparado en Vercel tras pasar CI y SonarCloud."
