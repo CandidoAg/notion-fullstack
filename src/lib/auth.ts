@@ -93,4 +93,16 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       return session;
     },
   },
+  events: {
+    async createUser({ user }) {
+      if (!user.id) return;
+      await db.workspace.create({
+        data: {
+          name: user.name ? `Workspace de ${user.name}` : "Mi Workspace",
+          icon: "📝",
+          ownerId: user.id,
+        },
+      });
+    },
+  }
 });

@@ -39,6 +39,9 @@ vi.mock("@/lib/db", () => ({
     user: {
       findFirst: vi.fn(),
     },
+    workspace: {
+      create: vi.fn(),
+    },
   },
 }));
 
@@ -65,12 +68,13 @@ describe("lib/auth configuration", () => {
     ) => Promise<any>;
   }
 
-  it("should initialize NextAuth with expected providers and callbacks", () => {
+  it("should initialize NextAuth with expected providers, callbacks, and events", () => {
     const config = authState.capturedConfig;
     expect(config).toBeTruthy();
     expect(config.session).toEqual({ strategy: "jwt" });
     expect(config.pages).toEqual({ signIn: "/login" });
     expect(config.providers).toHaveLength(3);
+    expect(config.events?.createUser).toBeTypeOf("function");
   });
 
   it("should handle logger errors for CredentialsSignin and other errors", () => {
@@ -183,5 +187,45 @@ describe("lib/auth configuration", () => {
       token: { id: "user-99" },
     });
     expect(session.user.id).toBe("user-99");
+  });
+
+  it("should create a default workspace on createUser event", async () => {
+    const config = authState.capturedConfig;
+    vi.mocked(db.workspace.create).mockResolvedValueOnce({ id: "ws-1" } as never);
+
+    await config.events.createUser({
+      user: { id: "user-oauth-1", name: "Candi" },
+    });
+
+    expect(db.workspace.create).toHaveBeenCalledWith({
+      data: {
+        name: "Workspace de Candi",
+        icon: "📝",
+        ownerId: "user-oauth-1",
+      },
+    });
+  });
+
+  it("should use fallback workspace name when user has no name and skip if no id", async () => {
+    const config = authState.capturedConfig;
+    vi.mocked(db.workspace.create).mockResolvedValueOnce({ id: "ws-2" } as never);
+
+    await config.events.createUser({
+      user: { id: "user-oauth-2", name: null },
+    });
+
+    expect(db.workspace.create).toHaveBeenCalledWith({
+      data: {
+        name: "Mi Workspace",
+        icon: "📝",
+        ownerId: "user-oauth-2",
+      },
+    });
+
+    await config.events.createUser({
+      user: { id: undefined, name: "Ghost" },
+    });
+
+    expect(db.workspace.create).toHaveBeenCalledTimes(1);
   });
 });

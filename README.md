@@ -74,6 +74,7 @@ El modelo conceptual incluye 4 entidades principales relacionales:
 - **Workspace:** Entornos de trabajo independientes vinculados a un propietario.
 - **Document:** Documentos con estructura jerárquica autorreferenciada (subpáginas).
 - **Block:** Bloques de contenido ordenados por posición (`heading`, `text`, `code`, `todo`, etc.).
+- **Account:** Cuentas OAuth vinculadas (Google, GitHub) asociadas a cada usuario.
 
 ---
 
@@ -114,11 +115,11 @@ PGADMIN_DEFAULT_PASSWORD="<PGADMIN_DEFAULT_PASSWORD>"
 # Genera una clave segura ejecutando: npx auth secret
 AUTH_SECRET="<AUTH_SECRET>"
 
-# Proveedores de OAuth (Opcional para fase posterior de producción)
-# GITHUB_CLIENT_ID=""
-# GITHUB_CLIENT_SECRET=""
-# GOOGLE_CLIENT_ID=""
-# GOOGLE_CLIENT_SECRET=""
+# Proveedores de OAuth
+GITHUB_CLIENT_ID=""
+GITHUB_CLIENT_SECRET=""
+GOOGLE_CLIENT_ID=""
+GOOGLE_CLIENT_SECRET=""
 ```
 
 ### 4. Desplegar Base de Datos Local con Docker
@@ -148,7 +149,7 @@ Accede a `http://localhost:3000`.
 - [x] **Fase 2: Autenticación & Layout Base** — Integración con Auth.js (v5), navegación por subpáginas y creación de espacios de trabajo.
 - [x] **Fase 3: Editor Core de Bloques** — BlockNote con soporte de menú `/`, autosave debounced y papelera.
 - [x] **Fase 4: DevOps, GitHub Actions & Calidad de Código (SonarCloud)** — Pipeline de CI/CD con GitHub Actions, tests con Vitest, análisis de calidad y Quality Gate con SonarCloud y despliegue en Vercel.
-- [ ] **Fase 5: Autenticación Avanzada (OAuth)** — Integración de proveedores adicionales (Google y GitHub) en Auth.js para acceso con un clic.
+- [x] **Fase 5: Autenticación Avanzada (OAuth)** — Integración de proveedores adicionales (Google y GitHub) en Auth.js para acceso con un clic.
 - [ ] **Fase 6: Enriquecimiento de Páginas (Iconos, Portadas y Subpáginas)** — Selector de iconos y portadas personalizadas, árbol de subpáginas desplegable mediante autorreferencia y vista dedicada de Papelera (*Trash*).
 
 ## 📄 Licencia
