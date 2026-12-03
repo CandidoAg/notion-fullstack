@@ -12,3 +12,4 @@ allowBuilds:
   
 overrides:
   undici: ^6.21.0
+  effect: ^3.22.1
