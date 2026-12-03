@@ -57,10 +57,9 @@ El proyecto adopta un enfoque de **Monolito Modular Moderno**:
                                          v
 +-----------------------------------------------------------------------------------+
 |                             PERSISTENCIA & ALMACENAMIENTO                         |
-|  +----------------------------------------+------------------------------------+  |
-|  | PostgreSQL (Neon.tech / Docker local)  | Almacenamiento de archivos         |  |
-|  |                                        | (Planificado - Fase 6)             |  |
-|  +----------------------------------------+------------------------------------+  |
+|  +-----------------------------------------------------------------------------+  |
+|  | PostgreSQL (Neon.tech / Docker local) — Workspaces, Documentos, Bloques     |  |
+|  +-----------------------------------------------------------------------------+  |
 +-----------------------------------------------------------------------------------+
 ```
 
@@ -68,11 +67,11 @@ El proyecto adopta un enfoque de **Monolito Modular Moderno**:
 
 ## 🗄️ Esquema de la Base de Datos
 
-El modelo conceptual incluye 4 entidades principales relacionales:
+El modelo conceptual incluye 5 entidades principales relacionales:
 
 - **User:** Perfiles de usuario y credenciales de autenticación.
 - **Workspace:** Entornos de trabajo independientes vinculados a un propietario.
-- **Document:** Documentos con estructura jerárquica autorreferenciada (subpáginas).
+- **Document:** Documentos con estructura jerárquica autorreferenciada (subpáginas) y estado de archivado.
 - **Block:** Bloques de contenido ordenados por posición (`heading`, `text`, `code`, `todo`, etc.).
 - **Account:** Cuentas OAuth vinculadas (Google, GitHub) asociadas a cada usuario.
 
@@ -150,7 +149,8 @@ Accede a `http://localhost:3000`.
 - [x] **Fase 3: Editor Core de Bloques** — BlockNote con soporte de menú `/`, autosave debounced y papelera.
 - [x] **Fase 4: DevOps, GitHub Actions & Calidad de Código (SonarCloud)** — Pipeline de CI/CD con GitHub Actions, tests con Vitest, análisis de calidad y Quality Gate con SonarCloud y despliegue en Vercel.
 - [x] **Fase 5: Autenticación Avanzada (OAuth)** — Integración de proveedores adicionales (Google y GitHub) en Auth.js para acceso con un clic.
-- [ ] **Fase 6: Enriquecimiento de Páginas (Iconos, Portadas y Subpáginas)** — Selector de iconos y portadas personalizadas, árbol de subpáginas desplegable mediante autorreferencia y vista dedicada de Papelera (*Trash*).
+- [ ] **Fase 6: Enriquecimiento de Páginas (Iconos, Portadas y Subpáginas)** — Árbol de subpáginas desplegable (`parentDocumentId`) y archivado/restauración/eliminación desde el modal de archivados ya implementados; pendientes el selector de iconos, portadas personalizadas y detalles de papelera.
+- [ ] **Fase 7: Enlaces Bidireccionales y Grafo de Conocimiento (Estilo Obsidian)** — Menciones internas entre documentos (`@` / `[[`), detección automática de *backlinks* y visualización interactiva de grafo de relaciones entre notas.
 
 ## 📄 Licencia
 

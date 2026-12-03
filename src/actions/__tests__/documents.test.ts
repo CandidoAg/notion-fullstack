@@ -6,9 +6,13 @@ import {
   updateWorkspace,
   deleteWorkspace,
   getDocuments,
+  getWorkspaceDocuments,
+  getArchivedDocuments,
   createDocument,
   updateDocument,
   archiveDocument,
+  restoreDocument,
+  deleteDocumentPermanently,
   updateDocumentBlocks,
 } from "@/actions/documents";
 import { auth } from "@/lib/auth";
@@ -34,9 +38,12 @@ vi.mock("@/lib/db", () => ({
       count: vi.fn(),
     },
     document: {
+      findFirst: vi.fn(),
       findMany: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn(),
+      deleteMany: vi.fn(),
     },
     block: {
       deleteMany: vi.fn(),
@@ -46,7 +53,7 @@ vi.mock("@/lib/db", () => ({
   },
 }));
 
-describe("Documents Actions", () => {
+describe("Documents Actions (Fase 6)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(auth).mockResolvedValue({
@@ -54,43 +61,39 @@ describe("Documents Actions", () => {
     } as never);
   });
 
-  it("should throw if user is not authenticated", async () => {
+  it("throws when user is not authenticated", async () => {
     vi.mocked(auth).mockResolvedValueOnce(null as never);
     await expect(getOrCreateWorkspace()).rejects.toThrow("No autorizado");
   });
 
-  it("should return existing workspace or create a default one", async () => {
+  it("returns existing workspace or creates a default one", async () => {
     vi.mocked(db.workspace.findFirst).mockResolvedValueOnce({
       id: "ws-1",
       name: "Mi Workspace",
     } as never);
-
-    const existing = await getOrCreateWorkspace();
-    expect(existing.id).toBe("ws-1");
+    expect((await getOrCreateWorkspace()).id).toBe("ws-1");
 
     vi.mocked(db.workspace.findFirst).mockResolvedValueOnce(null as never);
     vi.mocked(db.workspace.create).mockResolvedValueOnce({
       id: "ws-default",
       name: "Workspace de Candi",
     } as never);
-
-    const created = await getOrCreateWorkspace();
-    expect(created.id).toBe("ws-default");
+    expect((await getOrCreateWorkspace()).id).toBe("ws-default");
   });
 
-  it("should return user workspaces or create default when empty", async () => {
+  it("lists user workspaces or creates default when none exist", async () => {
     vi.mocked(db.workspace.findMany).mockResolvedValueOnce([] as never);
     vi.mocked(db.workspace.create).mockResolvedValueOnce({
       id: "ws-new",
       name: "Workspace de Candi",
     } as never);
 
-    const result = await getUserWorkspaces();
-    expect(result).toHaveLength(1);
-    expect(result[0].id).toBe("ws-new");
+    const list = await getUserWorkspaces();
+    expect(list).toHaveLength(1);
+    expect(list[0].id).toBe("ws-new");
   });
 
-  it("should create, update, and delete workspaces", async () => {
+  it("creates, updates, and deletes workspaces with validation", async () => {
     vi.mocked(db.workspace.create).mockResolvedValueOnce({
       id: "ws-2",
       name: "Proyecto",
@@ -121,58 +124,293 @@ describe("Documents Actions", () => {
 
     vi.mocked(db.workspace.count).mockResolvedValueOnce(2 as never);
     vi.mocked(db.workspace.delete).mockResolvedValueOnce({} as never);
-    const deleted = await deleteWorkspace("ws-2");
-    expect(deleted).toEqual({ success: true });
+    expect(await deleteWorkspace("ws-2")).toEqual({ success: true });
   });
 
-  it("should list, create, update, and archive documents", async () => {
+  it("lists workspace documents and rejects unauthorized workspace", async () => {
+    vi.mocked(db.workspace.findFirst).mockResolvedValueOnce(null as never);
+    await expect(getWorkspaceDocuments("ws-missing")).rejects.toThrow(
+      "Workspace no encontrado o sin permisos"
+    );
+
+    vi.mocked(db.workspace.findFirst).mockResolvedValueOnce({ id: "ws-1" } as never);
+    vi.mocked(db.document.findMany).mockResolvedValueOnce([
+      {
+        id: "doc-1",
+        title: "Raíz",
+        icon: null,
+        parentDocumentId: null,
+        workspaceId: "ws-1",
+      },
+      {
+        id: "doc-2",
+        title: "Hija",
+        icon: "📄",
+        parentDocumentId: "doc-1",
+        workspaceId: "ws-1",
+      },
+    ] as never);
+
+    const docs = await getWorkspaceDocuments("ws-1");
+    expect(docs).toHaveLength(2);
+  });
+
+  it("creates root and child documents, validates parent, updates metadata, and archives recursively", async () => {
     vi.mocked(db.document.findMany).mockResolvedValueOnce([
       { id: "doc-1", title: "Nota 1" },
     ] as never);
-    const docs = await getDocuments("ws-1");
-    expect(docs).toHaveLength(1);
+    expect(await getDocuments("ws-1")).toHaveLength(1);
 
-    vi.mocked(db.workspace.findFirst).mockResolvedValueOnce({
-      id: "ws-1",
-    } as never);
+    vi.mocked(db.workspace.findFirst).mockResolvedValueOnce({ id: "ws-1" } as never);
+    vi.mocked(db.document.findFirst).mockResolvedValueOnce(null as never);
+    await expect(
+      createDocument({ workspaceId: "ws-1", parentDocumentId: "missing-parent" })
+    ).rejects.toThrow("El documento padre no existe en este workspace");
+
+    vi.mocked(db.workspace.findFirst).mockResolvedValueOnce({ id: "ws-1" } as never);
+    vi.mocked(db.document.findFirst).mockResolvedValueOnce({ id: "parent-1" } as never);
     vi.mocked(db.document.create).mockResolvedValueOnce({
-      id: "doc-2",
-      title: "Sin título",
+      id: "child-1",
+      title: "Subpágina",
+      parentDocumentId: "parent-1",
     } as never);
-    const createdDoc = await createDocument({ workspaceId: "ws-1" });
-    expect(createdDoc.id).toBe("doc-2");
-
-    vi.mocked(db.document.update).mockResolvedValueOnce({
-      id: "doc-2",
-      title: "Actualizado",
-    } as never);
-    const updatedDoc = await updateDocument({
-      id: "doc-2",
-      title: "Actualizado",
+    const createdChild = await createDocument({
+      title: "Subpágina",
+      workspaceId: "ws-1",
+      parentDocumentId: "parent-1",
     });
-    expect(updatedDoc.title).toBe("Actualizado");
-    expect(revalidatePath).toHaveBeenCalledWith("/doc/doc-2");
+    expect(createdChild.parentDocumentId).toBe("parent-1");
 
     vi.mocked(db.document.update).mockResolvedValueOnce({
-      id: "doc-2",
-      isArchived: true,
+      id: "child-1",
+      title: "Actualizado",
+      icon: "🚀",
     } as never);
-    const archived = await archiveDocument("doc-2");
-    expect(archived.isArchived).toBe(true);
+    const updated = await updateDocument({
+      id: "child-1",
+      title: "Actualizado",
+      icon: "🚀",
+    });
+    expect(updated.title).toBe("Actualizado");
+    expect(revalidatePath).toHaveBeenCalledWith("/doc/child-1");
+
+    vi.mocked(db.document.findFirst).mockResolvedValueOnce({
+      id: "parent-1",
+      workspaceId: "ws-1",
+    } as never);
+    vi.mocked(db.document.findMany).mockResolvedValueOnce([
+      { id: "parent-1", parentDocumentId: null },
+      { id: "child-1", parentDocumentId: "parent-1" },
+      { id: "grandchild-1", parentDocumentId: "child-1" },
+      { id: "other-root", parentDocumentId: null },
+    ] as never);
+    vi.mocked(db.document.updateMany).mockResolvedValueOnce({ count: 3 } as never);
+
+    const archived = await archiveDocument("parent-1");
+    expect(archived.archivedIds).toEqual(
+      expect.arrayContaining(["parent-1", "child-1", "grandchild-1"])
+    );
+    expect(archived.archivedIds).not.toContain("other-root");
   });
 
-  it("should save document blocks via transaction and handle errors", async () => {
+  it("loads archived documents with blocks, restores ancestors and descendants recursively, and deletes descendants permanently", async () => {
+    vi.mocked(db.workspace.findFirst).mockResolvedValueOnce(null as never);
+    await expect(getArchivedDocuments("ws-missing")).rejects.toThrow(
+      "Workspace no encontrado o sin permisos"
+    );
+
+    vi.mocked(db.workspace.findFirst).mockResolvedValueOnce({ id: "ws-1" } as never);
+    vi.mocked(db.document.findMany).mockResolvedValueOnce([
+      {
+        id: "doc-arch",
+        title: "Archivada",
+        icon: "📝",
+        parentDocumentId: null,
+        workspaceId: "ws-1",
+        blocks: [
+          { id: "b-1", type: "paragraph", content: [{ text: "Bloque guardado" }] },
+        ],
+      },
+    ] as never);
+
+    const archivedDocs = await getArchivedDocuments("ws-1");
+    expect(archivedDocs).toHaveLength(1);
+    expect(archivedDocs[0].blocks).toHaveLength(1);
+
+    vi.mocked(db.document.findFirst).mockResolvedValueOnce({
+      id: "grandchild-1",
+      workspaceId: "ws-1",
+    } as never);
+    vi.mocked(db.document.findMany).mockResolvedValueOnce([
+      {
+        id: "parent-1",
+        title: "Abuelo",
+        icon: null,
+        parentDocumentId: null,
+        workspaceId: "ws-1",
+        isArchived: true,
+        createdAt: new Date(),
+      },
+      {
+        id: "child-1",
+        title: "Padre",
+        icon: null,
+        parentDocumentId: "parent-1",
+        workspaceId: "ws-1",
+        isArchived: true,
+        createdAt: new Date(),
+      },
+      {
+        id: "grandchild-1",
+        title: "Nieta",
+        icon: null,
+        parentDocumentId: "child-1",
+        workspaceId: "ws-1",
+        isArchived: true,
+        createdAt: new Date(),
+      },
+      {
+        id: "great-grandchild-1",
+        title: "Bisnieta",
+        icon: null,
+        parentDocumentId: "grandchild-1",
+        workspaceId: "ws-1",
+        isArchived: true,
+        createdAt: new Date(),
+      },
+      {
+        id: "active-cousin-1",
+        title: "Prima Activa",
+        icon: null,
+        parentDocumentId: "grandchild-1",
+        workspaceId: "ws-1",
+        isArchived: false,
+        createdAt: new Date(),
+      },
+    ] as never);
+    vi.mocked(db.document.updateMany).mockResolvedValueOnce({ count: 4 } as never);
+
+    const restored = await restoreDocument("grandchild-1");
+    expect(restored.restoredIds).toEqual(
+      expect.arrayContaining([
+        "grandchild-1",
+        "child-1",
+        "parent-1",
+        "great-grandchild-1",
+      ])
+    );
+    expect(restored.restoredIds).not.toContain("active-cousin-1");
+    expect(restored.restoredDocs).toHaveLength(4);
+
+    vi.mocked(db.document.findFirst).mockResolvedValueOnce({
+      id: "parent-1",
+      workspaceId: "ws-1",
+    } as never);
+    vi.mocked(db.document.findMany).mockResolvedValueOnce([
+      { id: "parent-1", parentDocumentId: null },
+      { id: "child-1", parentDocumentId: "parent-1" },
+      { id: "grandchild-1", parentDocumentId: "child-1" },
+      { id: "unrelated-1", parentDocumentId: null },
+    ] as never);
+    vi.mocked(db.document.deleteMany).mockResolvedValueOnce({ count: 3 } as never);
+
+    const deleted = await deleteDocumentPermanently("parent-1");
+    expect(deleted.deletedIds).toEqual(
+      expect.arrayContaining(["parent-1", "child-1", "grandchild-1"])
+    );
+    expect(deleted.deletedIds).not.toContain("unrelated-1");
+  });
+
+  it("saves document blocks in a transaction and throws friendly error on failure", async () => {
     vi.mocked(db.$transaction).mockResolvedValueOnce([] as never);
     const res = await updateDocumentBlocks("doc-1", [
-      { id: "b-1", type: "paragraph" },
+      { id: "b-1", type: "paragraph", content: [{ text: "Hola" }] },
     ]);
     expect(res).toEqual({ success: true });
 
-    vi.mocked(db.$transaction).mockRejectedValueOnce(new Error("DB error"));
+    vi.mocked(db.$transaction).mockRejectedValueOnce(new Error("Tx error"));
     const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     await expect(updateDocumentBlocks("doc-1", [])).rejects.toThrow(
       "No se pudieron guardar los bloques"
     );
     consoleSpy.mockRestore();
+  });
+
+  it("covers fallback branches for missing names, workspaces, documents, and block defaults", async () => {
+    vi.mocked(auth).mockResolvedValueOnce({
+      user: { id: "user-1", name: null },
+    } as never);
+    vi.mocked(db.workspace.findFirst).mockResolvedValueOnce(null as never);
+    vi.mocked(db.workspace.create).mockResolvedValueOnce({
+      id: "ws-anon",
+      name: "Workspace de Usuario",
+    } as never);
+    const anonWs = await getOrCreateWorkspace();
+    expect(anonWs.name).toBe("Workspace de Usuario");
+
+    vi.mocked(db.workspace.findFirst).mockResolvedValueOnce(null as never);
+    vi.mocked(db.workspace.findFirst).mockResolvedValueOnce({
+      id: "ws-fallback",
+      name: "Fallback WS",
+    } as never);
+    vi.mocked(db.document.create).mockResolvedValueOnce({
+      id: "doc-fb",
+      title: "Sin título",
+      parentDocumentId: null,
+      workspaceId: "ws-fallback",
+    } as never);
+    const createdFb = await createDocument({ workspaceId: "ws-no-owner" });
+    expect(createdFb.workspaceId).toBe("ws-fallback");
+
+    vi.mocked(db.document.update).mockResolvedValueOnce({
+      id: "doc-fb",
+      title: "Solo Título",
+      icon: null,
+    } as never);
+    await updateDocument({ id: "doc-fb", title: "Solo Título" });
+
+    vi.mocked(db.document.findFirst).mockResolvedValueOnce(null as never);
+    await expect(archiveDocument("missing-doc")).rejects.toThrow(
+      "Documento no encontrado o sin permisos"
+    );
+
+    vi.mocked(db.document.findFirst).mockResolvedValueOnce(null as never);
+    await expect(restoreDocument("missing-doc")).rejects.toThrow(
+      "Documento no encontrado o sin permisos"
+    );
+
+    vi.mocked(db.document.findFirst).mockResolvedValueOnce(null as never);
+    await expect(deleteDocumentPermanently("missing-doc")).rejects.toThrow(
+      "Documento no encontrado o sin permisos"
+    );
+
+    vi.mocked(db.$transaction).mockResolvedValueOnce([] as never);
+    await updateDocumentBlocks("doc-fb", [{ id: "b-empty", type: "paragraph" }]);
+    expect(db.block.createMany).toHaveBeenCalledWith({
+      data: [
+        {
+          id: "b-empty",
+          documentId: "doc-fb",
+          type: "paragraph",
+          props: {},
+          content: [],
+          children: [],
+        },
+      ],
+    });
+  });
+
+  it("covers undefined user name in getUserWorkspaces default workspace creation", async () => {
+    vi.mocked(auth).mockResolvedValueOnce({
+      user: { id: "user-1" },
+    } as never);
+    vi.mocked(db.workspace.findMany).mockResolvedValueOnce([] as never);
+    vi.mocked(db.workspace.create).mockResolvedValueOnce({
+      id: "ws-undef-name",
+      name: "Workspace de Usuario",
+    } as never);
+
+    const list = await getUserWorkspaces();
+    expect(list[0].name).toBe("Workspace de Usuario");
   });
 });

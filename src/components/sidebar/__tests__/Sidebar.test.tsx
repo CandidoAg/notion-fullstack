@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, act, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { usePathname } from "next/navigation";
@@ -7,7 +7,7 @@ import { useSession } from "next-auth/react";
 import { Sidebar } from "@/components/sidebar/Sidebar";
 import {
   createDocument,
-  getDocuments,
+  getWorkspaceDocuments,
   getOrCreateWorkspace,
   archiveDocument,
   updateDocument,
@@ -28,12 +28,67 @@ vi.mock("next-auth/react", () => ({
 
 vi.mock("@/actions/documents", () => ({
   createDocument: vi.fn(),
-  getDocuments: vi.fn(),
+  getWorkspaceDocuments: vi.fn(),
+  getArchivedDocuments: vi.fn(),
   getOrCreateWorkspace: vi.fn(),
   getUserWorkspaces: vi.fn(),
   archiveDocument: vi.fn(),
+  restoreDocument: vi.fn(),
+  deleteDocumentPermanently: vi.fn(),
   updateDocument: vi.fn(),
   createWorkspace: vi.fn(),
+}));
+
+vi.mock("@/components/modals/ArchiveModal", () => ({
+  ArchiveModal: ({
+    isOpen,
+    onClose,
+    onDocumentRestored,
+    onDocumentDeletedPermanently,
+  }: {
+    isOpen: boolean;
+    onClose?: () => void;
+    onDocumentRestored?: (
+      docs: Array<{
+        id: string;
+        title: string;
+        icon: string | null;
+        parentDocumentId: string | null;
+        workspaceId: string;
+      }>
+    ) => void;
+    onDocumentDeletedPermanently?: (deletedIds: string[]) => void;
+  }) =>
+    isOpen ? (
+      <div data-testid="archive-modal">
+        <span>Archive Open</span>
+        <button type="button" onClick={() => onClose?.()}>
+          Close Archive
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            onDocumentRestored?.([
+              {
+                id: "restored-1",
+                title: "Nota Restaurada",
+                icon: null,
+                parentDocumentId: null,
+                workspaceId: "ws-1",
+              },
+            ])
+          }
+        >
+          Trigger Restore Doc
+        </button>
+        <button
+          type="button"
+          onClick={() => onDocumentDeletedPermanently?.(["child-1"])}
+        >
+          Trigger Delete Active Doc
+        </button>
+      </div>
+    ) : null,
 }));
 
 vi.mock("@/components/sidebar/UserMenu", () => ({
@@ -127,14 +182,19 @@ vi.mock("@/components/modals/WorkspaceModal", () => ({
 
 const mockWorkspaces = [{ id: "ws-1", name: "Personal" }];
 
-async function openRenameInput(user: ReturnType<typeof userEvent.setup>, title: string) {
-  const docRow = (await screen.findByText(title)).closest("div.group")!;
-  await user.click(docRow.querySelector("button")!);
+async function openRenameInput(
+  user: ReturnType<typeof userEvent.setup>,
+  title: string
+) {
+  const titleEl = await screen.findByText(title);
+  const docRow = titleEl.closest("div.group")!;
+  const buttons = docRow.querySelectorAll("button");
+  await user.click(buttons[buttons.length - 1]!);
   await user.click(await screen.findByText("Renombrar"));
   return screen.findByDisplayValue(title);
 }
 
-describe("Sidebar", () => {
+describe("Sidebar (Fase 6)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
@@ -144,6 +204,10 @@ describe("Sidebar", () => {
       data: { user: { name: "Candi", email: "candi@example.com" } },
       update: vi.fn(),
     } as never);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("renders empty state when unauthenticated", async () => {
@@ -167,8 +231,14 @@ describe("Sidebar", () => {
       id: "ws-default",
       name: "Default",
     } as never);
-    vi.mocked(getDocuments).mockResolvedValueOnce([
-      { id: "doc-1", title: "", icon: null },
+    vi.mocked(getWorkspaceDocuments).mockResolvedValueOnce([
+      {
+        id: "doc-1",
+        title: "",
+        icon: null,
+        parentDocumentId: null,
+        workspaceId: "ws-default",
+      },
     ] as never);
 
     render(<Sidebar />);
@@ -191,7 +261,7 @@ describe("Sidebar", () => {
     render(<Sidebar />);
     expect(screen.getByText(/cargando/i)).toBeInTheDocument();
 
-    vi.mocked(getDocuments).mockResolvedValueOnce([] as never);
+    vi.mocked(getWorkspaceDocuments).mockResolvedValueOnce([] as never);
     let resolveCreate!: (v: unknown) => void;
     vi.mocked(createDocument).mockReturnValueOnce(
       new Promise((r) => {
@@ -206,9 +276,11 @@ describe("Sidebar", () => {
       ]);
     });
     await screen.findByText("No hay páginas");
-    expect(getDocuments).toHaveBeenCalledWith("ws-2");
+    expect(getWorkspaceDocuments).toHaveBeenCalledWith("ws-2");
 
-    const addBtn = screen.getByText("Privado").parentElement!.querySelector("button")!;
+    const addBtn = screen
+      .getByText("Privado")
+      .parentElement!.querySelector("button")!;
     fireEvent.click(addBtn);
     await waitFor(() => expect(addBtn).toBeDisabled());
 
@@ -217,29 +289,63 @@ describe("Sidebar", () => {
         id: "doc-slow",
         title: "Sin título",
         icon: null,
+        parentDocumentId: null,
         workspaceId: "ws-2",
       });
     });
     await waitFor(() => expect(addBtn).not.toBeDisabled());
   });
 
-  it("creates documents in active or another workspace, navigates with Enter key, and handles remote title updates", async () => {
+  it("creates root and child documents, expands hierarchy, and handles remote title/icon updates", async () => {
     const user = userEvent.setup();
     vi.mocked(getUserWorkspaces).mockResolvedValueOnce(mockWorkspaces as never);
-    vi.mocked(getDocuments)
-      .mockResolvedValueOnce([{ id: "doc-1", title: "Nota 1", icon: null }] as never)
-      .mockResolvedValueOnce([{ id: "doc-2", title: "Doc WS2", icon: null }] as never);
+    vi.mocked(getWorkspaceDocuments)
+      .mockResolvedValueOnce([
+        {
+          id: "doc-1",
+          title: "Nota 1",
+          icon: null,
+          parentDocumentId: null,
+          workspaceId: "ws-1",
+        },
+        {
+          id: "child-existing",
+          title: "Hija Previa",
+          icon: null,
+          parentDocumentId: "doc-1",
+          workspaceId: "ws-1",
+        },
+      ] as never)
+      .mockResolvedValueOnce([
+        {
+          id: "doc-2",
+          title: "Doc WS2",
+          icon: null,
+          parentDocumentId: null,
+          workspaceId: "ws-2",
+        },
+      ] as never);
+
     vi.mocked(createDocument)
+      .mockResolvedValueOnce({
+        id: "child-new",
+        title: "Nueva Hija",
+        icon: null,
+        parentDocumentId: "doc-1",
+        workspaceId: "ws-1",
+      } as never)
       .mockResolvedValueOnce({
         id: "doc-same-ws",
         title: "Nota Mismo WS",
         icon: null,
+        parentDocumentId: null,
         workspaceId: "ws-1",
       } as never)
       .mockResolvedValueOnce({
         id: "doc-2",
         title: "Sin título",
         icon: null,
+        parentDocumentId: null,
         workspaceId: "ws-2",
       } as never);
 
@@ -255,51 +361,116 @@ describe("Sidebar", () => {
           detail: { id: "doc-1", title: "Nota Remota" },
         })
       );
+      window.dispatchEvent(
+        new CustomEvent("document-icon-updated", {
+          detail: { id: "doc-1", icon: "🚀" },
+        })
+      );
     });
     expect(await screen.findByText("Nota Remota")).toBeInTheDocument();
+    expect(await screen.findByText("🚀")).toBeInTheDocument();
 
-    const addBtn = screen.getByText("Privado").parentElement!.querySelector("button")!;
+    const parentRow = screen.getByText("Nota Remota").closest("div.group")!;
+    const addChildBtn = parentRow.querySelector(
+      'button[title="Añadir subpágina"]'
+    )!;
+    await user.click(addChildBtn);
 
-    // Crear documento en el mismo workspace activo ("ws-1")
-    await user.click(addBtn);
+    await waitFor(() => {
+      expect(createDocument).toHaveBeenCalledWith({
+        title: "Sin título",
+        workspaceId: "ws-1",
+        parentDocumentId: "doc-1",
+      });
+      expect(pushMock).toHaveBeenCalledWith("/doc/child-new");
+    });
+    expect(await screen.findByText("Hija Previa")).toBeInTheDocument();
+    expect(await screen.findByText("Nueva Hija")).toBeInTheDocument();
+
+    const rootAddBtn = screen
+      .getByText("Privado")
+      .parentElement!.querySelector("button")!;
+    await user.click(rootAddBtn);
     await waitFor(() => {
       expect(pushMock).toHaveBeenCalledWith("/doc/doc-same-ws");
     });
     expect(await screen.findByText("Nota Mismo WS")).toBeInTheDocument();
 
-    // Crear documento en otro workspace ("ws-2")
-    await user.click(addBtn);
+    await user.click(rootAddBtn);
     await waitFor(() => {
-      expect(getDocuments).toHaveBeenCalledWith("ws-2");
+      expect(getWorkspaceDocuments).toHaveBeenCalledWith("ws-2");
       expect(pushMock).toHaveBeenCalledWith("/doc/doc-2");
     });
+  });
+
+  it("auto-expands ancestor branches when pathname points to a nested child", async () => {
+    vi.mocked(usePathname).mockReturnValue("/doc/grandchild-1");
+    vi.mocked(getUserWorkspaces).mockResolvedValueOnce(mockWorkspaces as never);
+    vi.mocked(getWorkspaceDocuments).mockResolvedValueOnce([
+      {
+        id: "root-1",
+        title: "Raíz",
+        icon: null,
+        parentDocumentId: null,
+        workspaceId: "ws-1",
+      },
+      {
+        id: "child-1",
+        title: "Hijo",
+        icon: null,
+        parentDocumentId: "root-1",
+        workspaceId: "ws-1",
+      },
+      {
+        id: "grandchild-1",
+        title: "Nieto",
+        icon: null,
+        parentDocumentId: "child-1",
+        workspaceId: "ws-1",
+      },
+    ] as never);
+
+    render(<Sidebar />);
+
+    expect(await screen.findByText("Raíz")).toBeInTheDocument();
+    expect(await screen.findByText("Hijo")).toBeInTheDocument();
+    expect(await screen.findByText("Nieto")).toBeInTheDocument();
   });
 
   it("renames inline on Enter/blur, debounces changes, ignores empty titles, and handles non-Enter keys", async () => {
     const user = userEvent.setup();
     vi.mocked(getUserWorkspaces).mockResolvedValueOnce(mockWorkspaces as never);
-    vi.mocked(getDocuments).mockResolvedValueOnce([
-      { id: "doc-1", title: "Borrador", icon: null },
+    vi.mocked(getWorkspaceDocuments).mockResolvedValueOnce([
+      {
+        id: "doc-1",
+        title: "Borrador",
+        icon: null,
+        parentDocumentId: null,
+        workspaceId: "ws-1",
+      },
     ] as never);
     vi.mocked(updateDocument).mockResolvedValue({} as never);
 
     render(<Sidebar />);
     const input = await openRenameInput(user, "Borrador");
 
-    fireEvent.keyDown(input, { key: "Escape", code: "Escape" });
-    await user.clear(input);
+    fireEvent.keyDown(input, { key: "a", code: "KeyA" });
+    expect(updateDocument).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: "" } });
     fireEvent.blur(input);
     expect(updateDocument).not.toHaveBeenCalled();
 
+    const inputWhitespace = await openRenameInput(user, "Borrador");
     vi.useFakeTimers();
     try {
-      fireEvent.change(input, { target: { value: "   " } });
+      fireEvent.change(inputWhitespace, { target: { value: "   " } });
       await act(async () => {
         await vi.advanceTimersByTimeAsync(500);
       });
       expect(updateDocument).not.toHaveBeenCalled();
 
-      fireEvent.change(input, { target: { value: "Debounce OK" } });
+      fireEvent.change(inputWhitespace, { target: { value: "Debounce OK" } });
       await act(async () => {
         await vi.advanceTimersByTimeAsync(500);
       });
@@ -311,45 +482,83 @@ describe("Sidebar", () => {
       vi.useRealTimers();
     }
 
-    fireEvent.change(input, { target: { value: "Título Final" } });
-    fireEvent.keyDown(input, { key: "Enter", code: "Enter" });
-    fireEvent.blur(input);
+    fireEvent.change(inputWhitespace, { target: { value: "Título Final" } });
+    fireEvent.keyDown(inputWhitespace, { key: "Enter", code: "Enter" });
+    fireEvent.blur(inputWhitespace);
 
     await waitFor(() => {
       expect(screen.getByText("Título Final")).toBeInTheDocument();
     });
   });
 
-  it("archives active document redirecting to home and skips redirect for non-active document", async () => {
+  it("archives active document and descendants redirecting to home, skips redirect for non-active document, and handles archive modal restore/delete", async () => {
     const user = userEvent.setup();
-    vi.mocked(usePathname).mockReturnValue("/doc/doc-1");
+    vi.mocked(usePathname).mockReturnValue("/doc/child-1");
     vi.mocked(getUserWorkspaces).mockResolvedValueOnce(mockWorkspaces as never);
-    vi.mocked(getDocuments).mockResolvedValueOnce([
-      { id: "doc-1", title: "Activa", icon: null },
-      { id: "doc-2", title: "Otra", icon: null },
+    vi.mocked(getWorkspaceDocuments).mockResolvedValueOnce([
+      {
+        id: "doc-1",
+        title: "Activa",
+        icon: null,
+        parentDocumentId: null,
+        workspaceId: "ws-1",
+      },
+      {
+        id: "child-1",
+        title: "Hija Activa",
+        icon: null,
+        parentDocumentId: "doc-1",
+        workspaceId: "ws-1",
+      },
+      {
+        id: "doc-2",
+        title: "Otra",
+        icon: null,
+        parentDocumentId: null,
+        workspaceId: "ws-1",
+      },
     ] as never);
-    vi.mocked(archiveDocument).mockResolvedValue({} as never);
+
+    vi.mocked(archiveDocument)
+      .mockResolvedValueOnce({ archivedIds: ["doc-2"] } as never)
+      .mockResolvedValueOnce({ archivedIds: ["doc-1", "child-1"] } as never);
 
     render(<Sidebar />);
     const otraRow = (await screen.findByText("Otra")).closest("div.group")!;
-    await user.click(otraRow.querySelector("button")!);
-    await user.click(await screen.findByText("Eliminar"));
+    const otraButtons = otraRow.querySelectorAll("button");
+    await user.click(otraButtons[otraButtons.length - 1]!);
+    await user.click(await screen.findByText("Archivar"));
     await waitFor(() => expect(archiveDocument).toHaveBeenCalledWith("doc-2"));
     expect(pushMock).not.toHaveBeenCalledWith("/");
 
     const activaRow = (await screen.findByText("Activa")).closest("div.group")!;
-    await user.click(activaRow.querySelector("button")!);
-    await user.click(await screen.findByText("Eliminar"));
+    const activaButtons = activaRow.querySelectorAll("button");
+    await user.click(activaButtons[activaButtons.length - 1]!);
+    await user.click(await screen.findByText("Archivar"));
     await waitFor(() => {
       expect(archiveDocument).toHaveBeenCalledWith("doc-1");
       expect(pushMock).toHaveBeenCalledWith("/");
     });
+
+    await user.click(screen.getByRole("button", { name: /archivados/i }));
+    expect(screen.getByTestId("archive-modal")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Trigger Restore Doc" }));
+    expect(await screen.findByText("Nota Restaurada")).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: "Trigger Delete Active Doc" })
+    );
+    expect(pushMock).toHaveBeenCalledWith("/");
+
+    await user.click(screen.getByRole("button", { name: "Close Archive" }));
+    expect(screen.queryByTestId("archive-modal")).not.toBeInTheDocument();
   });
 
   it("handles navigation, workspace switching, modals, and settings callbacks", async () => {
     const user = userEvent.setup();
     vi.mocked(getUserWorkspaces).mockResolvedValueOnce(mockWorkspaces as never);
-    vi.mocked(getDocuments).mockResolvedValue([] as never);
+    vi.mocked(getWorkspaceDocuments).mockResolvedValue([] as never);
     vi.mocked(createWorkspace).mockResolvedValueOnce({ id: "ws-created" } as never);
 
     render(<Sidebar />);
@@ -359,16 +568,18 @@ describe("Sidebar", () => {
     expect(pushMock).toHaveBeenCalledWith("/");
 
     await user.click(screen.getByRole("button", { name: "Mock Switch WS" }));
-    await waitFor(() => expect(getDocuments).toHaveBeenCalledWith("ws-2"));
+    await waitFor(() => expect(getWorkspaceDocuments).toHaveBeenCalledWith("ws-2"));
 
     await user.click(
       screen.getByRole("button", { name: /personalizar la barra lateral/i })
     );
     await user.click(screen.getByRole("button", { name: "Trigger Update WS" }));
-    await waitFor(() => expect(getDocuments).toHaveBeenCalledWith("ws-2"));
-    await user.click(screen.getByRole("button", { name: "Trigger Delete Non-Active WS" }));
+    await waitFor(() => expect(getWorkspaceDocuments).toHaveBeenCalledWith("ws-2"));
+    await user.click(
+      screen.getByRole("button", { name: "Trigger Delete Non-Active WS" })
+    );
     await user.click(screen.getByRole("button", { name: "Trigger Delete WS" }));
-    await waitFor(() => expect(getDocuments).toHaveBeenCalledWith("ws-2"));
+    await waitFor(() => expect(getWorkspaceDocuments).toHaveBeenCalledWith("ws-2"));
     await user.click(screen.getByRole("button", { name: "Close Settings" }));
 
     await user.click(screen.getByRole("button", { name: "Mock UserMenu New WS" }));
@@ -391,15 +602,21 @@ describe("Sidebar", () => {
     );
     unmount();
 
+    consoleSpy.mockClear();
     localStorage.setItem("opennotion_active_workspace", "ws-2");
     vi.mocked(getUserWorkspaces).mockResolvedValueOnce([
       { id: "ws-1", name: "Personal" },
       { id: "ws-2", name: "Trabajo" },
     ] as never);
-    vi.mocked(getDocuments)
-      .mockResolvedValueOnce([{ id: "doc-1", title: "Nota", icon: null }] as never)
-      .mockRejectedValueOnce(new Error("Fallback fail"))
-      .mockRejectedValueOnce(new Error("Switch fail"));
+    vi.mocked(getWorkspaceDocuments).mockResolvedValue([
+      {
+        id: "doc-1",
+        title: "Nota",
+        icon: null,
+        parentDocumentId: null,
+        workspaceId: "ws-2",
+      },
+    ] as never);
     vi.mocked(createDocument).mockRejectedValueOnce(new Error("Create fail"));
     vi.mocked(archiveDocument).mockRejectedValueOnce(new Error("Archive fail"));
     vi.mocked(updateDocument)
@@ -409,7 +626,9 @@ describe("Sidebar", () => {
     render(<Sidebar />);
     const docRow = (await screen.findByText("Nota")).closest("div.group")!;
 
-    const addBtn = screen.getByText("Privado").parentElement!.querySelector("button")!;
+    const addBtn = screen
+      .getByText("Privado")
+      .parentElement!.querySelector("button")!;
     await user.click(addBtn);
     await waitFor(() =>
       expect(consoleSpy).toHaveBeenCalledWith(
@@ -418,8 +637,9 @@ describe("Sidebar", () => {
       )
     );
 
-    await user.click(docRow.querySelector("button")!);
-    await user.click(await screen.findByText("Eliminar"));
+    const rowButtons = docRow.querySelectorAll("button");
+    await user.click(rowButtons[rowButtons.length - 1]!);
+    await user.click(await screen.findByText("Archivar"));
     await waitFor(() =>
       expect(consoleSpy).toHaveBeenCalledWith(
         "Error al archivar documento:",
@@ -428,15 +648,7 @@ describe("Sidebar", () => {
     );
 
     const input = await openRenameInput(user, "Nota");
-    vi.useFakeTimers();
-    try {
-      fireEvent.change(input, { target: { value: "Live error" } });
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(500);
-      });
-    } finally {
-      vi.useRealTimers();
-    }
+    fireEvent.change(input, { target: { value: "Live error" } });
     await waitFor(() =>
       expect(consoleSpy).toHaveBeenCalledWith(
         "Error al actualizar en tiempo real:",
@@ -444,7 +656,8 @@ describe("Sidebar", () => {
       )
     );
 
-    await user.type(input, "{Enter}");
+    fireEvent.change(input, { target: { value: "Rename error" } });
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter" });
     await waitFor(() =>
       expect(consoleSpy).toHaveBeenCalledWith(
         "Error al renombrar:",
@@ -452,10 +665,15 @@ describe("Sidebar", () => {
       )
     );
 
+    vi.mocked(getWorkspaceDocuments).mockRejectedValueOnce(
+      new Error("Fallback fail")
+    );
     await user.click(
       screen.getByRole("button", { name: /personalizar la barra lateral/i })
     );
-    await user.click(screen.getByRole("button", { name: "Trigger Delete Active WS" }));
+    await user.click(
+      screen.getByRole("button", { name: "Trigger Delete Active WS" })
+    );
     await waitFor(() =>
       expect(consoleSpy).toHaveBeenCalledWith(
         "Error al cargar documentos del workspace alternativo:",
@@ -463,6 +681,9 @@ describe("Sidebar", () => {
       )
     );
 
+    vi.mocked(getWorkspaceDocuments).mockRejectedValueOnce(
+      new Error("Switch fail")
+    );
     await user.click(screen.getByRole("button", { name: "Mock Switch WS" }));
     await waitFor(() =>
       expect(consoleSpy).toHaveBeenCalledWith(
@@ -472,5 +693,39 @@ describe("Sidebar", () => {
     );
 
     consoleSpy.mockRestore();
+  });
+
+  it("handles matching saved workspace on fallback and empty live rename value", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem("opennotion_active_workspace", "ws-match");
+    vi.mocked(getUserWorkspaces).mockResolvedValueOnce([] as never);
+    vi.mocked(getOrCreateWorkspace).mockResolvedValueOnce({
+      id: "ws-match",
+      name: "Match WS",
+    } as never);
+    vi.mocked(getWorkspaceDocuments).mockResolvedValueOnce([
+      {
+        id: "doc-m",
+        title: "Doc Match",
+        icon: null,
+        parentDocumentId: null,
+        workspaceId: "ws-match",
+      },
+    ] as never);
+    vi.mocked(updateDocument).mockResolvedValue({} as never);
+
+    render(<Sidebar />);
+    const input = await openRenameInput(user, "Doc Match");
+
+    vi.useFakeTimers();
+    try {
+      fireEvent.change(input, { target: { value: "" } });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      expect(updateDocument).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -147,6 +147,74 @@ export async function getDocuments(workspaceId: string, parentDocumentId?: strin
   });
 }
 
+export async function getWorkspaceDocuments(workspaceId: string) {
+  const { userId } = await getAuthenticatedUser();
+
+  const workspace = await db.workspace.findFirst({
+    where: { id: workspaceId, ownerId: userId },
+    select: { id: true },
+  });
+
+  if (!workspace) {
+    throw new Error("Workspace no encontrado o sin permisos");
+  }
+
+  return await db.document.findMany({
+    where: {
+      workspaceId,
+      isArchived: false,
+    },
+    select: {
+      id: true,
+      title: true,
+      icon: true,
+      parentDocumentId: true,
+      workspaceId: true,
+      createdAt: true,
+    },
+    orderBy: { createdAt: "asc" },
+  });
+}
+
+export async function getArchivedDocuments(workspaceId: string) {
+  const { userId } = await getAuthenticatedUser();
+
+  const workspace = await db.workspace.findFirst({
+    where: { id: workspaceId, ownerId: userId },
+    select: { id: true },
+  });
+
+  if (!workspace) {
+    throw new Error("Workspace no encontrado o sin permisos");
+  }
+
+  return await db.document.findMany({
+    where: {
+      workspaceId,
+      isArchived: true,
+    },
+    select: {
+      id: true,
+      title: true,
+      icon: true,
+      parentDocumentId: true,
+      workspaceId: true,
+      updatedAt: true,
+      blocks: {
+        select: {
+          id: true,
+          type: true,
+          props: true,
+          content: true,
+          children: true,
+        },
+        orderBy: { createdAt: "asc" },
+      },
+    },
+    orderBy: { createdAt: "asc" },
+  });
+}
+
 export async function createDocument({
   title = "Sin título",
   parentDocumentId,
@@ -160,10 +228,10 @@ export async function createDocument({
 
   let targetWorkspaceId = workspaceId;
 
-  // Validar que el workspace existe y pertenece al usuario (evita error P2003 tras borrar un workspace)
   if (targetWorkspaceId) {
     const wsExists = await db.workspace.findFirst({
       where: { id: targetWorkspaceId, ownerId: userId },
+      select: { id: true },
     });
     if (!wsExists) {
       targetWorkspaceId = undefined;
@@ -175,12 +243,35 @@ export async function createDocument({
     targetWorkspaceId = defaultWs.id;
   }
 
+  if (parentDocumentId) {
+    const parentDoc = await db.document.findFirst({
+      where: {
+        id: parentDocumentId,
+        workspaceId: targetWorkspaceId,
+        isArchived: false,
+      },
+      select: { id: true },
+    });
+
+    if (!parentDoc) {
+      throw new Error("El documento padre no existe en este workspace");
+    }
+  }
+
   const newDocument = await db.document.create({
     data: {
       title,
       workspaceId: targetWorkspaceId,
       authorId: userId,
       parentDocumentId: parentDocumentId || null,
+    },
+    select: {
+      id: true,
+      title: true,
+      icon: true,
+      parentDocumentId: true,
+      workspaceId: true,
+      createdAt: true,
     },
   });
 
@@ -191,9 +282,13 @@ export async function createDocument({
 export async function updateDocument({
   id,
   title,
+  icon,
+  coverImage,
 }: {
   id: string;
   title?: string;
+  icon?: string | null;
+  coverImage?: string | null;
 }) {
   await getAuthenticatedUser();
 
@@ -201,6 +296,8 @@ export async function updateDocument({
     where: { id },
     data: {
       ...(title !== undefined && { title }),
+      ...(icon !== undefined && { icon }),
+      ...(coverImage !== undefined && { coverImage }),
     },
   });
 
@@ -210,15 +307,185 @@ export async function updateDocument({
 }
 
 export async function archiveDocument(id: string) {
-  await getAuthenticatedUser();
+  const { userId } = await getAuthenticatedUser();
 
-  const archived = await db.document.update({
-    where: { id },
+  const target = await db.document.findFirst({
+    where: {
+      id,
+      workspace: { ownerId: userId },
+    },
+    select: { id: true, workspaceId: true },
+  });
+
+  if (!target) {
+    throw new Error("Documento no encontrado o sin permisos");
+  }
+
+  const workspaceDocs = await db.document.findMany({
+    where: { workspaceId: target.workspaceId, isArchived: false },
+    select: { id: true, parentDocumentId: true },
+  });
+
+  const idsToArchive = new Set<string>([id]);
+  let added = true;
+
+  while (added) {
+    added = false;
+    for (const doc of workspaceDocs) {
+      if (
+        doc.parentDocumentId &&
+        idsToArchive.has(doc.parentDocumentId) &&
+        !idsToArchive.has(doc.id)
+      ) {
+        idsToArchive.add(doc.id);
+        added = true;
+      }
+    }
+  }
+
+  const archivedIds = Array.from(idsToArchive);
+
+  await db.document.updateMany({
+    where: { id: { in: archivedIds } },
     data: { isArchived: true },
   });
 
   revalidatePath("/");
-  return archived;
+  return { archivedIds };
+}
+
+export async function restoreDocument(id: string) {
+  const { userId } = await getAuthenticatedUser();
+
+  const target = await db.document.findFirst({
+    where: {
+      id,
+      workspace: { ownerId: userId },
+    },
+    select: { id: true, workspaceId: true },
+  });
+
+  if (!target) {
+    throw new Error("Documento no encontrado o sin permisos");
+  }
+
+  const workspaceDocs = await db.document.findMany({
+    where: { workspaceId: target.workspaceId },
+    select: {
+      id: true,
+      title: true,
+      icon: true,
+      parentDocumentId: true,
+      workspaceId: true,
+      isArchived: true,
+      createdAt: true,
+    },
+  });
+
+  const byId = new Map(workspaceDocs.map((d) => [d.id, d]));
+  const idsToRestore = new Set<string>([id]);
+
+  // 1) Subir hacia ancestros archivados
+  let current = byId.get(id);
+  const visitedAncestors = new Set<string>([id]);
+  while (current?.parentDocumentId && !visitedAncestors.has(current.parentDocumentId)) {
+    const parentId = current.parentDocumentId;
+    visitedAncestors.add(parentId);
+    const parent = byId.get(parentId);
+    if (!parent) break;
+    if (parent.isArchived) {
+      idsToRestore.add(parent.id);
+    }
+    current = parent;
+  }
+
+  // 2) Bajar hacia descendientes archivados
+  let added = true;
+  while (added) {
+    added = false;
+    for (const doc of workspaceDocs) {
+      if (
+        doc.isArchived &&
+        doc.parentDocumentId &&
+        idsToRestore.has(doc.parentDocumentId) &&
+        !idsToRestore.has(doc.id)
+      ) {
+        idsToRestore.add(doc.id);
+        added = true;
+      }
+    }
+  }
+
+  const restoredIds = Array.from(idsToRestore);
+
+  await db.document.updateMany({
+    where: {
+      id: { in: restoredIds },
+      workspaceId: target.workspaceId,
+    },
+    data: { isArchived: false },
+  });
+
+  const restoredDocs = workspaceDocs
+    .filter((d) => restoredIds.includes(d.id))
+    .map(({ isArchived: _archived, ...rest }) => rest);
+
+  revalidatePath("/");
+  for (const docId of restoredIds) {
+    revalidatePath(`/doc/${docId}`);
+  }
+
+  return { restoredDocs, restoredIds };
+}
+
+export async function deleteDocumentPermanently(id: string) {
+  const { userId } = await getAuthenticatedUser();
+
+  const target = await db.document.findFirst({
+    where: {
+      id,
+      workspace: { ownerId: userId },
+    },
+    select: { id: true, workspaceId: true },
+  });
+
+  if (!target) {
+    throw new Error("Documento no encontrado o sin permisos");
+  }
+
+  const workspaceDocs = await db.document.findMany({
+    where: { workspaceId: target.workspaceId },
+    select: { id: true, parentDocumentId: true },
+  });
+
+  const idsToDelete = new Set<string>([id]);
+  let added = true;
+
+  while (added) {
+    added = false;
+    for (const doc of workspaceDocs) {
+      if (
+        doc.parentDocumentId &&
+        idsToDelete.has(doc.parentDocumentId) &&
+        !idsToDelete.has(doc.id)
+      ) {
+        idsToDelete.add(doc.id);
+        added = true;
+      }
+    }
+  }
+
+  const deletedIds = Array.from(idsToDelete);
+
+  await db.document.deleteMany({
+    where: {
+      id: { in: deletedIds },
+      workspaceId: target.workspaceId,
+    },
+  });
+
+  revalidatePath("/");
+  return { deletedIds };
 }
 
 // ============================================================================

@@ -4,18 +4,10 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { UserMenu } from "@/components/sidebar/UserMenu";
 import { getUserWorkspaces } from "@/actions/documents";
-import { signOut } from "next-auth/react";
+import { signOut, useSession } from "next-auth/react";
 
 vi.mock("next-auth/react", () => ({
-  useSession: vi.fn(() => ({
-    data: {
-      user: {
-        name: "Candi",
-        email: "candi@example.com",
-        image: "",
-      },
-    },
-  })),
+  useSession: vi.fn(),
   signOut: vi.fn(),
 }));
 
@@ -30,6 +22,36 @@ describe("UserMenu", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(useSession).mockReturnValue({
+      status: "authenticated",
+      data: {
+        user: {
+          name: "Candi",
+          email: "candi@example.com",
+          image: "",
+        },
+      },
+      update: vi.fn(),
+    } as never);
+  });
+
+  it("should not load workspaces when user is unauthenticated", () => {
+    vi.mocked(useSession).mockReturnValueOnce({
+      status: "unauthenticated",
+      data: null,
+      update: vi.fn(),
+    } as never);
+
+    render(
+      <UserMenu
+        onOpenSettings={onOpenSettings}
+        onOpenNewWorkspace={onOpenNewWorkspace}
+        onSelectWorkspace={onSelectWorkspace}
+      />
+    );
+
+    expect(screen.getByText("Workspace de Usuario")).toBeInTheDocument();
+    expect(getUserWorkspaces).not.toHaveBeenCalled();
   });
 
   it("should render active workspace name and load workspaces on mount", async () => {
@@ -71,7 +93,6 @@ describe("UserMenu", () => {
 
     // Abrir menú desplegable
     await user.click(screen.getByRole("button", { name: /personal/i }));
-
     expect(await screen.findByText("candi@example.com")).toBeInTheDocument();
 
     // Seleccionar otro workspace
@@ -94,14 +115,17 @@ describe("UserMenu", () => {
     expect(signOut).toHaveBeenCalledWith({ callbackUrl: "/login" });
   });
 
-  it("should use fallback user info and refresh workspaces on workspaces-updated event", async () => {
-    const { useSession } = await import("next-auth/react");
-    vi.mocked(useSession).mockReturnValueOnce({
+  it("should use fallback user info, handle errors, and refresh workspaces on workspaces-updated event", async () => {
+    const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    vi.mocked(useSession).mockReturnValue({
+      status: "authenticated",
       data: { user: { name: null, email: null, image: null } },
+      update: vi.fn(),
     } as never);
 
     vi.mocked(getUserWorkspaces)
-      .mockResolvedValueOnce([] as never)
+      .mockRejectedValueOnce(new Error("Network error"))
       .mockResolvedValueOnce([{ id: "ws-1", name: "Actualizado" }] as never);
 
     render(
@@ -113,6 +137,12 @@ describe("UserMenu", () => {
     );
 
     expect(await screen.findByText("Workspace de Usuario")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(consoleSpy).toHaveBeenCalledWith(
+        "Error al cargar workspaces:",
+        expect.any(Error)
+      );
+    });
 
     await act(async () => {
       window.dispatchEvent(new Event("workspaces-updated"));
@@ -120,5 +150,7 @@ describe("UserMenu", () => {
 
     expect(await screen.findByText("Actualizado")).toBeInTheDocument();
     expect(getUserWorkspaces).toHaveBeenCalledTimes(2);
+
+    consoleSpy.mockRestore();
   });
 });

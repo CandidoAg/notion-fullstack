@@ -16,13 +16,18 @@ import { getUserWorkspaces } from "@/actions/documents";
 
 interface UserMenuProps {
   onOpenSettings: () => void;
-  onOpenNewWorkspace: () => void; // <-- NUEVA PROP
+  onOpenNewWorkspace: () => void;
   activeWorkspaceId?: string;
   onSelectWorkspace: (workspaceId: string) => void;
 }
 
-export function UserMenu({ onOpenSettings, onOpenNewWorkspace, activeWorkspaceId, onSelectWorkspace }: UserMenuProps) {
-  const { data: session } = useSession();
+export function UserMenu({
+  onOpenSettings,
+  onOpenNewWorkspace,
+  activeWorkspaceId,
+  onSelectWorkspace,
+}: UserMenuProps) {
+  const { data: session, status } = useSession();
   const [workspaces, setWorkspaces] = useState<any[]>([]);
 
   const userName = session?.user?.name || "Usuario";
@@ -30,6 +35,8 @@ export function UserMenu({ onOpenSettings, onOpenNewWorkspace, activeWorkspaceId
   const initial = userName.charAt(0).toUpperCase();
 
   useEffect(() => {
+    if (status !== "authenticated") return;
+
     async function loadWorkspaces() {
       try {
         const list = await getUserWorkspaces();
@@ -44,9 +51,10 @@ export function UserMenu({ onOpenSettings, onOpenNewWorkspace, activeWorkspaceId
     return () => {
       window.removeEventListener("workspaces-updated", loadWorkspaces);
     };
-  }, [activeWorkspaceId]); // Recarga si cambia el activo
+  }, [status, activeWorkspaceId]);
 
-  const activeWs = workspaces.find((w) => w.id === activeWorkspaceId) || workspaces[0];
+  const activeWs =
+    workspaces.find((w) => w.id === activeWorkspaceId) || workspaces[0];
 
   return (
     <DropdownMenu>
@@ -90,7 +98,9 @@ export function UserMenu({ onOpenSettings, onOpenNewWorkspace, activeWorkspaceId
                 </div>
                 <span className="truncate font-medium">{ws.name}</span>
               </div>
-              {isSelected && <Check className="h-3.5 w-3.5 text-zinc-600 dark:text-zinc-400" />}
+              {isSelected && (
+                <Check className="h-3.5 w-3.5 text-zinc-600 dark:text-zinc-400" />
+              )}
             </DropdownMenuItem>
           );
         })}
