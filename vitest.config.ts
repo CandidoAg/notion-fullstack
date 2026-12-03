@@ -26,7 +26,7 @@ export default defineConfig({
         'src/app/**/page.tsx',
         'src/app/**/layout.tsx',
         'src/lib/db.ts',
-        'src/middleware.ts',
+        'src/proxy.ts',
         'src/lib/utils.ts',
         'src/app/api/auth/[...nextauth]/route.ts',
       ],
